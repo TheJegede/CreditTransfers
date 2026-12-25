@@ -1,0 +1,42 @@
+[
+  {
+    "key": "riverside_cc",
+    "ipeds_unit_id": "1110001",
+    "name": "Riverside Community College",
+    "type": "community_college",
+    "state": "CA",
+    "accreditation_status": "Accredited - WASC"
+  },
+  {
+    "key": "green_valley_state",
+    "ipeds_unit_id": "1110002",
+    "name": "Green Valley State University",
+    "type": "four_year_public",
+    "state": "OH",
+    "accreditation_status": "Accredited - HLC"
+  },
+  {
+    "key": "langston_u",
+    "ipeds_unit_id": "1110003",
+    "name": "Langston University",
+    "type": "four_year_public",
+    "state": "OK",
+    "accreditation_status": "Accredited - HLC"
+  },
+  {
+    "key": "western_governors",
+    "ipeds_unit_id": "1110004",
+    "name": "Western Governors University",
+    "type": "online",
+    "state": "UT",
+    "accreditation_status": "Accredited - NWCCU"
+  },
+  {
+    "key": "ccaf",
+    "ipeds_unit_id": "1110005",
+    "name": "Community College of the Air Force",
+    "type": "military",
+    "state": "AL",
+    "accreditation_status": "Accredited - SACSCOC"
+  }
+]

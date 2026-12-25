@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "credit-transfer-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.29",
+    "psycopg[binary]>=3.1",
+    "psycopg2-binary>=2.9",
+    "pydantic-settings>=2.0",
+    "pydantic[email]>=2.0",
+    "alembic>=1.13",
+    "celery[redis]>=5.3",
+    "pgvector>=0.3",
+    "faker>=25.0",
+    # Phase 1 — Ingestion & OCR
+    "pdfplumber>=0.11",
+    "pdf2image>=1.17",
+    "pytesseract>=0.3",
+    "lxml>=5.0",
+    "anthropic>=0.25",
+    "rapidfuzz>=3.0",
+    "pandas>=2.0",
+    "python-multipart>=0.0.9",
+    "sse-starlette>=2.0",
+    "pillow>=10.0",
+    "boto3>=1.34",
+    "redis[asyncio]>=5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
+    "ruff>=0.4",
+    "black>=24.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
