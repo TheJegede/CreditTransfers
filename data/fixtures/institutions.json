@@ -17,7 +17,7 @@
   },
   {
     "key": "langston_u",
-    "ipeds_unit_id": "1110003",
+    "ipeds_unit_id": "207209",
     "name": "Langston University",
     "type": "four_year_public",
     "state": "OK",
@@ -25,7 +25,7 @@
   },
   {
     "key": "western_governors",
-    "ipeds_unit_id": "1110004",
+    "ipeds_unit_id": "433387",
     "name": "Western Governors University",
     "type": "online",
     "state": "UT",

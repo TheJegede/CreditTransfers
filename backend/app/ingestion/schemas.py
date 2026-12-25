@@ -1,6 +1,6 @@
 import uuid
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, model_validator
@@ -77,6 +77,21 @@ class CanonicalCourseRow(BaseModel):
     anomaly_flags: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
+    def fit_database_columns(self) -> "CanonicalCourseRow":
+        """Cut or drop values the database would reject, so one bad row cannot fail an upload."""
+        for field, limit in (("course_code", 20), ("title", 200), ("grade", 10), ("term", 50)):
+            value = getattr(self, field)
+            if value and len(value) > limit:
+                setattr(self, field, value[:limit])
+                self.anomaly_flags.append(f"{field}_cut_short")
+                self.field_confidences[field] = 0.0
+        if self.credits_raw is not None and not 0 <= self.credits_raw <= 999:
+            self.credits_raw = None
+            self.anomaly_flags.append("credits_out_of_range")
+            self.field_confidences.pop("credits_raw", None)
+        return self
+
+    @model_validator(mode="after")
     def derive_normalized_fields(self) -> "CanonicalCourseRow":
         if self.grade_normalized is None and self.grade:
             self.grade_normalized = normalize_grade(self.grade)
@@ -96,7 +111,6 @@ class ResolvedInstitution(BaseModel):
     state: str | None = None
     institution_type: str | None = None
     match_score: float = 0.0
-    accredited: bool = True
 
 
 class HumanReviewEvent(BaseModel):
@@ -115,6 +129,16 @@ class IngestionResult(BaseModel):
     human_review_events: list[HumanReviewEvent] = Field(default_factory=list)
     parse_errors: list[str] = Field(default_factory=list)
 
+    def needs_review(self) -> bool:
+        """True if anything failed or a field is below the human-review threshold.
+
+        Scans always need review: OCR can skip a line without any sign that it did.
+        """
+        return bool(self.parse_errors) or self.doc_type == DocType.scanned_pdf or any(
+            confidence_tier(event.confidence) == ConfidenceTier.human_review
+            for event in self.human_review_events
+        )
+
 
 class TranscriptUploadResponse(BaseModel):
     transcript_id: UUID
@@ -123,12 +147,14 @@ class TranscriptUploadResponse(BaseModel):
 
 
 class CourseCorrection(BaseModel):
-    course_code: str | None = None
-    title: str | None = None
-    credits_raw: float | None = None
-    credit_system: str | None = None
-    grade: str | None = None
-    term: str | None = None
-    term_year: int | None = None
-    course_level: str | None = None
+    """Evaluator edits. Limits match the courses_sending columns."""
+
+    course_code: str | None = Field(None, max_length=20)
+    title: str | None = Field(None, max_length=200)
+    credits_raw: float | None = Field(None, ge=0, le=999)
+    credit_system: Literal["semester", "quarter", "ects", "cats", "unknown"] | None = None
+    grade: str | None = Field(None, max_length=10)
+    term: str | None = Field(None, max_length=50)
+    term_year: int | None = Field(None, ge=1900, le=2100)
+    course_level: Literal["100", "200", "300", "400", "graduate", "unknown"] | None = None
     description: str | None = None

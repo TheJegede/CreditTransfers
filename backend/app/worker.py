@@ -48,30 +48,29 @@ def _publish_progress(transcript_id: str, status: str, detail: str = "") -> None
 
 
 @celery_app.task(name="process_transcript", bind=True, max_retries=2)
-def process_transcript_task(self, transcript_id: str, file_path: str, original_filename: str):
+def process_transcript_task(self, transcript_id: str, object_key: str):
     """Full ingestion pipeline for an uploaded transcript."""
     from sqlalchemy import text
+
+    from app import storage
+    from app.ingestion.pipeline import process
 
     db = _get_sync_db()
     try:
         _publish_progress(transcript_id, "parsing", "Parsing document")
 
-        # Download from MinIO to local temp if needed
-        local_path = Path(file_path)
-        if not local_path.exists():
-            import asyncio
-            from app import storage
+        # The local copy holds personal data: the folder is deleted even if parsing fails
+        with tempfile.TemporaryDirectory() as folder:
+            local_path = Path(folder) / Path(object_key).name
+            storage.download_file(object_key, local_path)
+            result = process(local_path, uuid.UUID(transcript_id))
 
-            suffix = Path(original_filename).suffix.lower() or ".pdf"
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp_path = Path(tmp.name)
-
-            object_key = f"transcripts/{transcript_id}/{original_filename}"
-            asyncio.run(storage.download_file(object_key, tmp_path))
-            local_path = tmp_path
-
-        from app.ingestion.pipeline import process
-        result = process(local_path, uuid.UUID(transcript_id))
+        institution_id = None
+        if result.institution and result.institution.unit_id:
+            institution_id = db.execute(
+                text("SELECT id FROM institutions WHERE ipeds_unit_id = :unit_id"),
+                {"unit_id": result.institution.unit_id},
+            ).scalar()
 
         _publish_progress(transcript_id, "inserting", f"Inserting {len(result.courses)} courses")
 
@@ -80,22 +79,23 @@ def process_transcript_task(self, transcript_id: str, file_path: str, original_f
             db.execute(
                 text("""
                     INSERT INTO courses_sending (
-                        id, transcript_id, course_code, title, description,
+                        id, transcript_id, sending_institution_id, course_code, title, description,
                         credits_raw, credits_normalized, credit_system,
                         grade, grade_normalized, term, term_year, course_level,
                         field_confidences, source, bbox,
                         human_corrected_fields, anomaly_flags, created_at
                     ) VALUES (
-                        :id, :transcript_id, :course_code, :title, :description,
+                        :id, :transcript_id, :institution_id, :course_code, :title, :description,
                         :credits_raw, :credits_normalized, :credit_system,
                         :grade, :grade_normalized, :term, :term_year, :course_level,
-                        :field_confidences::jsonb, :source, :bbox::jsonb,
+                        CAST(:field_confidences AS jsonb), :source, CAST(:bbox AS jsonb),
                         :human_corrected_fields, :anomaly_flags, now()
                     ) ON CONFLICT (id) DO NOTHING
                 """),
                 {
                     "id": str(course.id),
                     "transcript_id": transcript_id,
+                    "institution_id": institution_id,
                     "course_code": course.course_code,
                     "title": course.title,
                     "description": course.description,
@@ -115,10 +115,15 @@ def process_transcript_task(self, transcript_id: str, file_path: str, original_f
                 },
             )
 
-        final_status = "complete" if not result.parse_errors else "review"
+        final_status = "review" if result.needs_review() else "complete"
+        if result.parse_errors:
+            logger.warning("Transcript %s needs review: %s", transcript_id, result.parse_errors)
         db.execute(
-            text("UPDATE transcripts SET status = :status WHERE id = :id"),
-            {"status": final_status, "id": transcript_id},
+            text("""
+                UPDATE transcripts SET status = :status, sending_institution_id = :institution_id
+                WHERE id = :id
+            """),
+            {"status": final_status, "institution_id": institution_id, "id": transcript_id},
         )
         db.commit()
         _publish_progress(transcript_id, final_status, f"{len(result.courses)} courses processed")
@@ -126,6 +131,8 @@ def process_transcript_task(self, transcript_id: str, file_path: str, original_f
     except Exception as exc:
         db.rollback()
         logger.exception("process_transcript_task failed for %s", transcript_id)
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc, countdown=30) from exc
         try:
             db.execute(
                 text("UPDATE transcripts SET status = 'failed' WHERE id = :id"),
@@ -133,9 +140,9 @@ def process_transcript_task(self, transcript_id: str, file_path: str, original_f
             )
             db.commit()
         except Exception:
-            pass
-        _publish_progress(transcript_id, "failed", str(exc))
-        raise self.retry(exc=exc, countdown=30)
+            logger.exception("Could not mark transcript %s as failed", transcript_id)
+        _publish_progress(transcript_id, "failed", "Processing failed")
+        raise
     finally:
         db.close()
 

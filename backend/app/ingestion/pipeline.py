@@ -41,44 +41,36 @@ def _flag_courses(courses: list[CanonicalCourseRow]) -> list[HumanReviewEvent]:
     return events
 
 
-def _run_ocr_cascade(file_path: Path) -> tuple[list[CanonicalCourseRow], list[str]]:
-    """Run PaddleOCR → Tesseract → Vision LLM fallback chain."""
-    errors: list[str] = []
+def _run_ocr_cascade(file_path: Path) -> tuple[list[CanonicalCourseRow], str | None, list[str]]:
+    """Run PaddleOCR → Tesseract → Vision LLM until one is confident.
 
-    try:
-        from app.ingestion import ocr_paddle
-        courses = ocr_paddle.parse(file_path)
-        if not ocr_paddle.needs_tesseract_fallback(courses):
-            logger.info("PaddleOCR succeeded with %d courses", len(courses))
-            return courses, errors
-        logger.info("PaddleOCR low confidence — falling back to Tesseract")
-    except ImportError as e:
-        errors.append(f"PaddleOCR unavailable: {e}")
-        logger.warning("PaddleOCR import failed: %s", e)
-        courses = []
+    Returns (courses, institution_name, problems). When no stage is confident, returns the
+    last rows found together with what went wrong, so a person can finish the job.
+    """
+    from app.ingestion import ocr_paddle, ocr_tesseract, ocr_vision
 
-    try:
-        from app.ingestion import ocr_tesseract
-        courses = ocr_tesseract.parse(file_path)
-        if not ocr_tesseract.needs_vision_fallback(courses):
-            logger.info("Tesseract succeeded with %d courses", len(courses))
-            return courses, errors
-        logger.info("Tesseract low confidence — falling back to Vision LLM")
-    except ImportError as e:
-        errors.append(f"Tesseract unavailable: {e}")
-        logger.warning("Tesseract import failed: %s", e)
-        courses = []
-
-    try:
-        from app.ingestion import ocr_vision
-        courses = ocr_vision.parse(file_path)
-        logger.info("Vision LLM fallback produced %d courses", len(courses))
-        return courses, errors
-    except Exception as e:
-        errors.append(f"Vision LLM fallback failed: {e}")
-        logger.error("All OCR stages failed: %s", e)
-
-    return [], errors
+    stages = [
+        ("PaddleOCR", ocr_paddle.parse, ocr_paddle.needs_tesseract_fallback),
+        ("Tesseract", ocr_tesseract.parse, ocr_tesseract.needs_vision_fallback),
+        ("Vision LLM", ocr_vision.parse, lambda courses: not courses),
+    ]
+    courses: list[CanonicalCourseRow] = []
+    institution_name: str | None = None
+    problems: list[str] = []
+    for name, parse, needs_next_stage in stages:
+        try:
+            found, found_name = parse(file_path)
+        except Exception as e:
+            problems.append(f"{name} unavailable: {e}")
+            logger.warning("%s failed: %s", name, e)
+            continue
+        courses = found or courses
+        institution_name = institution_name or found_name
+        if not needs_next_stage(found):
+            logger.info("%s succeeded with %d courses", name, len(found))
+            return courses, institution_name, []
+        problems.append(f"{name}: low confidence")
+    return courses, institution_name, problems
 
 
 def process(
@@ -110,13 +102,15 @@ def process(
             courses, institution_name = pdf_parser.parse(file_path)
 
         else:  # scanned_pdf
-            cascade_courses, ocr_errors = _run_ocr_cascade(file_path)
-            courses = cascade_courses
+            courses, institution_name, ocr_errors = _run_ocr_cascade(file_path)
             parse_errors.extend(ocr_errors)
 
     except Exception as e:
         parse_errors.append(f"Parse failed ({doc_type}): {e}")
         logger.exception("Parse failed for %s", file_path)
+
+    if not courses and not parse_errors:
+        parse_errors.append("No courses found in the document")
 
     # Stage 3: assign transcript_id
     for course in courses:

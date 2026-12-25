@@ -1,17 +1,25 @@
-"""Claude Vision LLM fallback — third-stage OCR for low-confidence pages."""
+"""Claude Vision LLM fallback — third-stage OCR for low-confidence pages.
+
+Only the course table is sent; see redact_page.
+"""
 import base64
+import io
 import json
 import re
 from pathlib import Path
 
+from PIL import Image, ImageDraw
+
 from app.core.config import settings
+from app.ingestion.ocr_tesseract import read_lines
+from app.ingestion.row_parser import courses_from_lines
 from app.ingestion.schemas import CanonicalCourseRow
 
-_PII_PATTERNS = [
-    re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),  # SSN
-    re.compile(r"\b[A-Z][a-z]+,\s+[A-Z][a-z]+\b"),  # "Last, First" name pattern
-    re.compile(r"\b\d{7,10}\b"),  # student ID numbers
-]
+_ID_NUMBER_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b|\b\d{7,10}\b|\S+@\S+")
+_PERSON_LINE_RE = re.compile(
+    r"\b(student|name|ssn|social security|dob|birth|address|phone|e-?mail)\b|\bID\b", re.IGNORECASE
+)
+_TABLE_HEADER_RE = re.compile(r"(?=.*\b(course|subject)\b)(?=.*\b(credits?|units|hours|grade)\b)", re.I)
 
 _EXTRACTION_PROMPT = """You are a transcript parser. Extract the course list from this university transcript image.
 
@@ -28,15 +36,47 @@ Example: [{"course_code": "MATH 151", "title": "Calculus I", "credits_raw": 4.0,
 Return ONLY the JSON array, no other text."""
 
 
-def _strip_pii(text: str) -> str:
-    for pattern in _PII_PATTERNS:
-        text = pattern.sub("[REDACTED]", text)
-    return text
+def redact_page(image: Image.Image) -> Image.Image | None:
+    """Return the part of the page from the course table down, with personal details blacked out.
 
+    Returns None when the table cannot be located: the page must then not leave this machine.
+    """
+    lines = read_lines(image)
+    table_top = next(
+        (
+            line["top"]
+            for line in sorted(lines, key=lambda line: line["top"])
+            if _TABLE_HEADER_RE.search(line["text"])
+            or any(c.course_code for c in courses_from_lines([(line["text"], 1.0)], "llm_vision"))
+        ),
+        None,
+    )
+    if table_top is None:
+        return None
 
-def _image_to_b64(img_path: Path) -> str:
-    with open(img_path, "rb") as f:
-        return base64.standard_b64encode(f.read()).decode()
+    # Words from "Student: Jane Smith" lines are hidden wherever they appear again
+    personal_words = {
+        word["text"].strip(",.:;").lower()
+        for line in lines
+        if line["bottom"] <= table_top and _PERSON_LINE_RE.search(line["text"])
+        for word in line["words"]
+        if word["text"][:1].isupper() and len(word["text"]) > 2
+    }
+    page = image.convert("RGB")
+    draw = ImageDraw.Draw(page)
+    for line in lines:
+        if line["bottom"] <= table_top:
+            continue
+        is_course = bool(courses_from_lines([(line["text"], 1.0)], "llm_vision"))
+        is_personal = _PERSON_LINE_RE.search(line["text"]) and not is_course
+        is_header = _TABLE_HEADER_RE.search(line["text"])
+        for word in line["words"]:
+            if (is_personal and not is_header) or (
+                _ID_NUMBER_RE.search(word["text"])
+                or (not is_course and word["text"].strip(",.:;").lower() in personal_words)
+            ):
+                draw.rectangle(word["box"], fill="black")
+    return page.crop((0, max(0, table_top - 5), page.width, page.height))
 
 
 def _parse_llm_response(content: str) -> list[dict]:
@@ -48,15 +88,17 @@ def _parse_llm_response(content: str) -> list[dict]:
     return json.loads(content)
 
 
-def parse_image(img_path: Path) -> list[CanonicalCourseRow]:
-    """Extract courses from a single page image via Claude Vision API."""
+def parse_image(image: Image.Image) -> list[CanonicalCourseRow]:
+    """Extract courses from one redacted page image via Claude Vision API."""
     import anthropic
 
     if not settings.anthropic_api_key:
         raise RuntimeError("ANTHROPIC_API_KEY not set — vision fallback unavailable")
 
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-    img_b64 = _image_to_b64(img_path)
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    img_b64 = base64.standard_b64encode(buffer.getvalue()).decode()
 
     message = client.messages.create(
         model="claude-haiku-4-5-20251001",
@@ -138,28 +180,17 @@ def parse_image(img_path: Path) -> list[CanonicalCourseRow]:
     return courses
 
 
-def parse(file_path: Path) -> list[CanonicalCourseRow]:
-    """Run Claude Vision on all pages of a scanned PDF."""
-    try:
-        from pdf2image import convert_from_path
-    except ImportError as exc:
-        raise ImportError("pdf2image not installed. Run: pip install pdf2image") from exc
+def parse(file_path: Path) -> tuple[list[CanonicalCourseRow], str | None]:
+    """Run Claude Vision on all pages of a scanned PDF.
 
-    import tempfile
+    The institution name is cut off with the page header, so it is never returned here.
+    """
+    if not settings.anthropic_api_key:
+        raise RuntimeError("ANTHROPIC_API_KEY not set — vision fallback unavailable")
 
-    from PIL import Image
+    from pdf2image import convert_from_path
 
-    images = convert_from_path(str(file_path), dpi=200)
-    all_courses: list[CanonicalCourseRow] = []
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        for i, img in enumerate(images):
-            img_path = Path(tmp_dir) / f"page_{i:03d}.png"
-            img.save(img_path, "PNG")
-            try:
-                page_courses = parse_image(img_path)
-                all_courses.extend(page_courses)
-            except Exception:
-                continue
-
-    return all_courses
+    pages = [redact_page(image) for image in convert_from_path(str(file_path), dpi=200)]
+    if not any(pages):
+        raise RuntimeError("Course table not found, so personal details could not be removed")
+    return [course for page in pages if page for course in parse_image(page)], None

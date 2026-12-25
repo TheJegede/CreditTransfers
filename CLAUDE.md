@@ -8,11 +8,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Transfer Credit AI System — full-stack portfolio demo that automates university transfer credit evaluation. See `TransferCredit_AI_Requirements_Implementation_Plan.md` for full requirements, budget, risk matrix, and ADRs. See `phases/` for the week-by-week task breakdown.
 
-**Status:** Phase 1 implemented. Phase 0 + Phase 1 code is in place. Phase 2 (Matching Engine) is next.
+**Status:** Phases 0 and 1 (demo data, transcript reading) are built and tested. Phase 2 (matching engine) and everything after it is not started, so the matching, review, analytics and accuracy sections below describe the plan, not the code.
 
 ---
 
-## Planned Monorepo Structure
+## Planned Monorepo Structure (`ml/` and `infra/` do not exist yet)
 
 ```
 /backend      FastAPI app (matching engine, ingestion API, decision API, Celery workers)
@@ -25,15 +25,20 @@ Transfer Credit AI System — full-stack portfolio demo that automates universit
 
 ---
 
-## Commands (available once Phase 0 is built)
+## Commands
 
 ```bash
 # Start all services
-docker-compose up
+cp .env.example .env     # first time only
+docker compose up
 
 # Seed demo data (reproducible)
 python seed.py --demo
-python seed.py --reset   # wipe + re-seed
+python seed.py --reset   # wipe everything, uploads included, + re-seed
+
+# Database schema (from /backend). The app does not create tables itself.
+alembic upgrade head
+alembic check            # models and migration agree
 
 # Backend dev server (from /backend)
 uvicorn app.main:app --reload
@@ -47,11 +52,8 @@ pytest
 # Run single test
 pytest tests/path/to/test_file.py::test_function_name -v
 
-# Matching engine evaluation against synthetic ground truth
-python ml/evaluate.py
-
-# Equity audit CLI
-python audit.py --disaggregate
+# Demo data as files, with the right answers in ground_truth.csv (never feed that to the matcher)
+python data/scripts/generate_synthetic.py
 
 # Lint (Python)
 ruff check . && black --check .
@@ -122,7 +124,9 @@ All modules produce and consume these. Changes require a version bump.
 ## Key Constraints
 
 - **CPU-only inference required** — 8 GB RAM laptop must run the full stack; no GPU assumed. Use int8 quantization for bge-m3 if memory-constrained.
-- **PII stripping before LLM API calls** — Strip names and IDs from all prompts before dispatching to Claude API.
+- **PII stripping before LLM API calls** — Strip names and IDs from all prompts before dispatching to Claude API. For page images, `ocr_vision.redact_page` cuts off everything above the course table and blacks out personal lines; a page where no table is found is not sent.
+- **Scans always end in `review`** — OCR can skip a row without any sign that it did.
+- **An unsure institution match stays unresolved** — `institution_resolver` returns no `unit_id` rather than the nearest name.
 - **Citation validation is non-optional** — Every `evidence_span` in LLM output must string-match back to source documents. Reject and retry if any span is ungrounded.
 - **LLM fallback mandatory** — If Claude API unavailable: emit cross-encoder-only decision, cap confidence at 0.72, set `fallback_mode=true`.
 - **OCR fallback order** — PaddleOCR → Tesseract (if PaddleOCR confidence <0.70 on >30% of cells) → Claude Vision (if Tesseract confidence <0.75). Vision stage is slow (~8–16s/page) — third-stage only.

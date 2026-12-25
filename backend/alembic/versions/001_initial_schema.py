@@ -117,10 +117,10 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("ipeds_unit_id", sa.String(8), unique=True),
         sa.Column("name", sa.String(300), nullable=False),
-        sa.Column("type", sa.Enum("community_college", "four_year_public", "four_year_private", "online", "military", "foreign", name="institution_type"), nullable=False),
+        sa.Column("type", postgresql.ENUM("community_college", "four_year_public", "four_year_private", "online", "military", "foreign", name="institution_type", create_type=False), nullable=False),
         sa.Column("state", sa.String(2)),
         sa.Column("accreditation_status", sa.String(100)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
 
     op.create_table(
@@ -128,9 +128,9 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("email", sa.String(200), unique=True, nullable=False),
         sa.Column("name", sa.String(200), nullable=False),
-        sa.Column("role", sa.Enum("registrar", "faculty", "admin", name="evaluator_role"), nullable=False),
+        sa.Column("role", postgresql.ENUM("registrar", "faculty", "admin", name="evaluator_role", create_type=False), nullable=False),
         sa.Column("department", sa.String(100)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
 
     op.create_table(
@@ -138,7 +138,7 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("email", sa.String(200), unique=True, nullable=False),
         sa.Column("name", sa.String(200), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
 
     op.create_table(
@@ -147,8 +147,8 @@ def upgrade() -> None:
         sa.Column("student_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("students.id")),
         sa.Column("sending_institution_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("institutions.id")),
         sa.Column("upload_path", sa.String(500)),
-        sa.Column("status", sa.Enum("uploaded", "parsing", "matching", "review", "complete", "failed", name="transcript_status"), server_default="uploaded"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("status", postgresql.ENUM("uploaded", "parsing", "matching", "review", "complete", "failed", name="transcript_status", create_type=False), server_default="uploaded", nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
 
     op.create_table(
@@ -158,11 +158,11 @@ def upgrade() -> None:
         sa.Column("title", sa.String(200), nullable=False),
         sa.Column("description", sa.Text),
         sa.Column("credits", sa.Numeric(4, 1)),
-        sa.Column("level", sa.Enum("100", "200", "300", "400", "graduate", "unknown", name="course_level"), server_default="unknown"),
+        sa.Column("level", postgresql.ENUM("100", "200", "300", "400", "graduate", "unknown", name="course_level", create_type=False), server_default="unknown", nullable=False),
         sa.Column("department", sa.String(100), index=True),
         sa.Column("catalog_year", sa.Integer),
         sa.Column("embedding", sa.Text),  # placeholder; pgvector Vector(1024) added below
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
     # Replace placeholder with real vector column
     op.execute("ALTER TABLE courses_receiving DROP COLUMN embedding")
@@ -178,18 +178,18 @@ def upgrade() -> None:
         sa.Column("description", sa.Text),
         sa.Column("credits_raw", sa.Numeric(4, 1)),
         sa.Column("credits_normalized", sa.Numeric(4, 1)),
-        sa.Column("credit_system", sa.Enum("semester", "quarter", "ects", "cats", "unknown", name="credit_system"), server_default="semester"),
+        sa.Column("credit_system", postgresql.ENUM("semester", "quarter", "ects", "cats", "unknown", name="credit_system", create_type=False), server_default="semester", nullable=False),
         sa.Column("grade", sa.String(10)),
         sa.Column("grade_normalized", sa.Numeric(3, 1)),
         sa.Column("term", sa.String(50)),
         sa.Column("term_year", sa.Integer),
-        sa.Column("course_level", sa.Enum("100", "200", "300", "400", "graduate", "unknown", name="course_level"), server_default="unknown"),
+        sa.Column("course_level", postgresql.ENUM("100", "200", "300", "400", "graduate", "unknown", name="course_level", create_type=False), server_default="unknown", nullable=False),
         sa.Column("field_confidences", postgresql.JSONB),
-        sa.Column("source", sa.Enum("pesc_xml", "born_digital_pdf", "ocr_paddle", "ocr_tesseract", "llm_vision", "manual", name="course_source"), server_default="manual"),
+        sa.Column("source", postgresql.ENUM("pesc_xml", "born_digital_pdf", "ocr_paddle", "ocr_tesseract", "llm_vision", "manual", name="course_source", create_type=False), server_default="manual", nullable=False),
         sa.Column("bbox", postgresql.JSONB),
         sa.Column("human_corrected_fields", postgresql.ARRAY(sa.String)),
         sa.Column("anomaly_flags", postgresql.ARRAY(sa.String)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
     op.create_index("ix_courses_sending_transcript_id", "courses_sending", ["transcript_id"])
 
@@ -199,23 +199,23 @@ def upgrade() -> None:
         sa.Column("sending_institution_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("institutions.id"), nullable=False),
         sa.Column("sending_course_code", sa.String(20), nullable=False),
         sa.Column("receiving_course_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("courses_receiving.id"), nullable=False),
-        sa.Column("confidence", sa.Numeric(4, 3), server_default="1.000"),
+        sa.Column("confidence", sa.Numeric(4, 3), server_default="1.000", nullable=False),
         sa.Column("source", sa.String(100)),
         sa.Column("notes", sa.Text),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("sending_institution_id", "sending_course_code", name="uq_articulation_sender_code"),
     )
-    op.create_index("ix_articulation_institution", "articulation_table", ["sending_institution_id"])
+    op.create_index("ix_articulation_table_sending_institution_id", "articulation_table", ["sending_institution_id"])
 
     op.create_table(
         "decisions",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("course_row_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("courses_sending.id"), nullable=False),
-        sa.Column("decision_class", sa.Enum("direct_equivalent", "subject_elective", "gen_ed", "generic_elective", "denied", "pending", name="decision_class"), nullable=False),
+        sa.Column("decision_class", postgresql.ENUM("direct_equivalent", "subject_elective", "gen_ed", "generic_elective", "denied", "pending", name="decision_class", create_type=False), nullable=False),
         sa.Column("receiving_course_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("courses_receiving.id")),
         sa.Column("confidence_raw", sa.Numeric(4, 3)),
         sa.Column("confidence_calibrated", sa.Numeric(4, 3)),
-        sa.Column("confidence_tier", sa.Enum("auto_approve", "evaluator_queue", "faculty_queue", "manual", name="confidence_tier")),
+        sa.Column("confidence_tier", postgresql.ENUM("auto_approve", "evaluator_queue", "faculty_queue", "manual", name="confidence_tier", create_type=False)),
         sa.Column("prediction_set", postgresql.ARRAY(postgresql.UUID(as_uuid=True))),
         sa.Column("top_candidates", postgresql.JSONB),
         sa.Column("evidence_spans", postgresql.JSONB),
@@ -223,17 +223,17 @@ def upgrade() -> None:
         sa.Column("llm_rationale", sa.Text),
         sa.Column("llm_rationale_grounded", sa.Boolean),
         sa.Column("rubric_scores", postgresql.JSONB),
-        sa.Column("stage_matched", sa.Enum("articulation_table", "vector_retrieval", "cross_encoder", "llm_judge", name="stage_matched")),
+        sa.Column("stage_matched", postgresql.ENUM("articulation_table", "vector_retrieval", "cross_encoder", "llm_judge", name="stage_matched", create_type=False)),
         sa.Column("embedding_model_version", sa.String(200)),
         sa.Column("reranker_model_version", sa.String(200)),
         sa.Column("llm_model_version", sa.String(200)),
         sa.Column("input_hash", sa.String(64)),
         sa.Column("anomaly_flags", postgresql.ARRAY(sa.String)),
         sa.Column("reviewer_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("evaluators.id")),
-        sa.Column("override_reason_code", sa.Enum("topic_mismatch", "credit_mismatch", "level_mismatch", "rigor_insufficient", "prerequisite_gap", "department_policy", "age_limit", "other", name="override_reason_code")),
+        sa.Column("override_reason_code", postgresql.ENUM("topic_mismatch", "credit_mismatch", "level_mismatch", "rigor_insufficient", "prerequisite_gap", "department_policy", "age_limit", "other", name="override_reason_code", create_type=False)),
         sa.Column("override_rationale", sa.Text),
         sa.Column("finalized_at", sa.DateTime(timezone=True)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
     op.create_index("ix_decisions_course_row_id", "decisions", ["course_row_id"])
 
@@ -242,24 +242,25 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("course_row_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("courses_sending.id"), nullable=False),
         sa.Column("receiving_course_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("courses_receiving.id"), nullable=False),
-        sa.Column("stage", sa.String(50)),
+        sa.Column("stage", sa.String(50), nullable=False),
         sa.Column("score", sa.Numeric(6, 4)),
         sa.Column("rank", sa.Integer),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
+    op.create_index("ix_match_candidates_course_row_id", "match_candidates", ["course_row_id"])
 
     op.create_table(
         "appeals",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("decision_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("decisions.id"), nullable=False),
         sa.Column("student_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("students.id"), nullable=False),
-        sa.Column("reason_code", sa.Enum("additional_evidence", "policy_misapplication", "equivalent_outcomes", "other", name="appeal_reason_code"), nullable=False),
+        sa.Column("reason_code", postgresql.ENUM("additional_evidence", "policy_misapplication", "equivalent_outcomes", "other", name="appeal_reason_code", create_type=False), nullable=False),
         sa.Column("statement", sa.Text),
         sa.Column("document_path", sa.String(500)),
-        sa.Column("status", sa.Enum("submitted", "under_review", "resolved_upheld", "resolved_reversed", "withdrawn", name="appeal_status"), server_default="submitted"),
+        sa.Column("status", postgresql.ENUM("submitted", "under_review", "resolved_upheld", "resolved_reversed", "withdrawn", name="appeal_status", create_type=False), server_default="submitted", nullable=False),
         sa.Column("sla_deadline", sa.DateTime(timezone=True)),
         sa.Column("resolved_at", sa.DateTime(timezone=True)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
 
     op.create_table(
@@ -272,7 +273,7 @@ def upgrade() -> None:
         sa.Column("actor_type", sa.String(50)),
         sa.Column("payload", postgresql.JSONB),
         sa.Column("model_version", sa.String(200)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
 
     # INSERT-only trigger on audit_log (ADR-004)
@@ -295,7 +296,7 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, server_default=sa.text("uuid_generate_v4()")),
         sa.Column("component", sa.String(100), nullable=False),
         sa.Column("model_id", sa.String(200), nullable=False),
-        sa.Column("deployed_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+        sa.Column("deployed_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("accuracy_delta", sa.Numeric(5, 4)),
         sa.Column("human_agreement_rate", sa.Numeric(5, 4)),
         sa.Column("override_rate", sa.Numeric(5, 4)),

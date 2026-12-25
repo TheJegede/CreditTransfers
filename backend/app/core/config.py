@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     minio_bucket: str = "transcripts"
 
     anthropic_api_key: str = ""
+    tesseract_cmd: str = ""  # full path, if tesseract is not on PATH
 
     # Confidence routing thresholds (ADR-003)
     threshold_auto_approve: float = 0.90

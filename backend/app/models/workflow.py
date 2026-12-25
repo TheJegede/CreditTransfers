@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -68,7 +68,7 @@ class ModelVersion(Base):
     component: Mapped[str] = mapped_column(String(100), nullable=False)  # embedding | reranker | llm_judge
     model_id: Mapped[str] = mapped_column(String(200), nullable=False)
     deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    accuracy_delta: Mapped[float | None]
-    human_agreement_rate: Mapped[float | None]
-    override_rate: Mapped[float | None]
+    accuracy_delta: Mapped[float | None] = mapped_column(Numeric(5, 4))
+    human_agreement_rate: Mapped[float | None] = mapped_column(Numeric(5, 4))
+    override_rate: Mapped[float | None] = mapped_column(Numeric(5, 4))
     notes: Mapped[str | None] = mapped_column(Text)

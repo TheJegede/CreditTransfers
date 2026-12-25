@@ -1,117 +1,97 @@
-"""Tesseract 5 fallback OCR stage."""
+"""Tesseract 5 OCR stage, used when PaddleOCR is not installed or not confident."""
+
+import re
+import shutil
 from pathlib import Path
 
+from app.core.config import settings
+from app.ingestion.row_parser import courses_from_lines, find_institution
 from app.ingestion.schemas import CanonicalCourseRow
 
 _LOW_CONFIDENCE_THRESHOLD = 0.75
+_WINDOWS_PATH = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 
 def needs_vision_fallback(courses: list[CanonicalCourseRow]) -> bool:
     """Return True if overall average confidence < 0.75."""
-    if not courses:
-        return True
-    total_conf = 0.0
-    count = 0
-    for c in courses:
-        for v in c.field_confidences.values():
-            total_conf += v
-            count += 1
-    if count == 0:
-        return True
-    return (total_conf / count) < _LOW_CONFIDENCE_THRESHOLD
+    confidences = [v for c in courses for v in c.field_confidences.values()]
+    return not confidences or sum(confidences) / len(confidences) < _LOW_CONFIDENCE_THRESHOLD
 
 
-def parse(file_path: Path) -> list[CanonicalCourseRow]:
-    """Run Tesseract on a scanned PDF. Raises ImportError if pytesseract not installed."""
-    try:
-        import pytesseract
-    except ImportError as exc:
-        raise ImportError("pytesseract not installed. Run: pip install pytesseract") from exc
+def _long_runs(dark, length: int):
+    """Mark dark pixels that are part of a horizontal run of at least `length`."""
+    import numpy as np
 
-    try:
-        from pdf2image import convert_from_path
-    except ImportError as exc:
-        raise ImportError("pdf2image not installed. Run: pip install pdf2image") from exc
+    padded = np.pad(dark.astype(np.int32), ((0, 0), (1, 0))).cumsum(axis=1)
+    full = (padded[:, length:] - padded[:, :-length]) == length  # run starts here
+    marks = np.zeros((dark.shape[0], dark.shape[1] + 1), dtype=np.int32)
+    marks[:, : full.shape[1]] += full
+    marks[:, length : length + full.shape[1]] -= full
+    return marks.cumsum(axis=1)[:, :-1] > 0
 
-    import re
 
-    import pandas as pd
+def remove_ruled_lines(image):
+    """Erase table gridlines, which Tesseract reads as letters and brackets."""
+    import numpy as np
+    from PIL import Image, ImageFilter
 
-    course_code_re = re.compile(r"^[A-Z]{2,6}[\s\-]?\d{2,4}[A-Z]?$")
-    grade_values = {
-        "A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-",
-        "D+", "D", "D-", "F", "WF", "W", "P", "NP",
-    }
-    credit_re = re.compile(r"^\d+(\.\d)?$")
+    pixels = np.array(image.convert("L"))
+    dark = pixels < 200
+    length = max(40, pixels.shape[1] // 25)  # longer than any letter stroke
+    lines = _long_runs(dark, length) | _long_runs(dark.T, length).T
+    # widen by 3 pixels to take the soft edges of the lines too
+    lines = np.array(Image.fromarray(lines).convert("L").filter(ImageFilter.MaxFilter(7))) > 0
+    pixels[lines] = 255
+    return Image.fromarray(pixels)
 
-    images = convert_from_path(str(file_path), dpi=300)
-    all_courses: list[CanonicalCourseRow] = []
 
-    for img in images:
-        data = pytesseract.image_to_data(
-            img, config="--psm 6", output_type=pytesseract.Output.DATAFRAME
-        )
-        data = data[data["conf"] > 0].copy()
-        data["conf_norm"] = data["conf"] / 100.0
+def read_lines(image) -> list[dict]:
+    """OCR one page image. Each line: text, conf (0-1), top, bottom, words with boxes."""
+    import pytesseract
 
-        # Group words into lines by (block_num, par_num, line_num)
-        lines = (
-            data.groupby(["block_num", "par_num", "line_num"])
-            .apply(lambda g: (
-                " ".join(g["text"].tolist()),
-                float(g["conf_norm"].mean()),
-            ))
-            .tolist()
-        )
+    if settings.tesseract_cmd:
+        pytesseract.pytesseract.tesseract_cmd = settings.tesseract_cmd
+    elif not shutil.which("tesseract") and Path(_WINDOWS_PATH).exists():
+        pytesseract.pytesseract.tesseract_cmd = _WINDOWS_PATH
 
-        for line_text, line_conf in lines:
-            words = line_text.split()
-            course_code = None
-            grade = None
-            credits_raw = None
-            title_parts = []
+    data = pytesseract.image_to_data(
+        remove_ruled_lines(image), config="--psm 6", output_type=pytesseract.Output.DICT
+    )
+    lines: dict[tuple, list[dict]] = {}
+    for i, text in enumerate(data["text"]):
+        confidence = float(data["conf"][i])
+        if confidence < 0 or not text.strip():
+            continue
+        if set(text) == {"|"}:  # gridlines are gone, so this is a Roman numeral: "Calculus |"
+            text = "I" * len(text)
+        elif re.fullmatch(r"([CFPSUW])\1+", text, re.IGNORECASE) and not text.isupper():
+            text = text[0].upper()  # a lone "C" is often read as "Cc", "W" as "WwW"
+        elif re.fullmatch(r"[BCD]t", text):
+            text = text[0] + "+"
+        text = re.sub(r",(?=[A-Za-z])", ", ", text)
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        left, top = data["left"][i], data["top"][i]
+        box = (left, top, left + data["width"][i], top + data["height"][i])
+        lines.setdefault(key, []).append({"text": text, "conf": confidence / 100, "box": box})
+    return [
+        {
+            "text": " ".join(w["text"] for w in words),
+            "conf": sum(w["conf"] for w in words) / len(words),
+            "top": min(w["box"][1] for w in words),
+            "bottom": max(w["box"][3] for w in words),
+            "words": words,
+        }
+        for words in lines.values()
+    ]
 
-            for word in words:
-                word_up = word.strip().upper()
-                if course_code_re.match(word_up):
-                    course_code = word.strip()
-                elif word_up in grade_values:
-                    grade = word_up
-                elif credit_re.match(word.strip()):
-                    val = float(word.strip())
-                    if 0.5 <= val <= 20:
-                        credits_raw = val
-                else:
-                    title_parts.append(word)
 
-            title = " ".join(title_parts).strip() or None
-            if not course_code and not title:
-                continue
+def parse(file_path: Path) -> tuple[list[CanonicalCourseRow], str | None]:
+    """Run Tesseract on a scanned PDF. Returns (course_rows, institution_name)."""
+    from pdf2image import convert_from_path
 
-            confidences = {}
-            if course_code:
-                confidences["course_code"] = line_conf
-            if title:
-                confidences["title"] = line_conf
-            if credits_raw is not None:
-                confidences["credits_raw"] = line_conf
-            if grade:
-                confidences["grade"] = line_conf
-
-            anomaly_flags: list[str] = []
-            if not course_code:
-                anomaly_flags.append("missing_course_code")
-            if credits_raw is None:
-                anomaly_flags.append("missing_credits")
-
-            all_courses.append(CanonicalCourseRow(
-                course_code=course_code,
-                title=title,
-                credits_raw=credits_raw,
-                grade=grade,
-                field_confidences=confidences,
-                source="ocr_tesseract",
-                anomaly_flags=anomaly_flags,
-            ))
-
-    return all_courses
+    lines = [
+        (line["text"], line["conf"])
+        for image in convert_from_path(str(file_path), dpi=300, grayscale=True)
+        for line in read_lines(image)
+    ]
+    return courses_from_lines(lines, "ocr_tesseract"), find_institution(t for t, _ in lines)

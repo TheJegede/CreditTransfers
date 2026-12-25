@@ -34,13 +34,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install OCR tools
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr poppler-utils
+
       - name: Install backend dependencies
         working-directory: backend
         run: pip install -e ".[dev]"
 
       - name: Lint — ruff
         working-directory: backend
-        run: ruff check .
+        run: ruff check . ../seed.py ../data/scripts
 
       - name: Lint — black
         working-directory: backend
@@ -70,11 +73,11 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install
+        run: npm ci
 
       - name: Lint
         working-directory: frontend
-        run: npm run lint || true
+        run: npm run lint
 
       - name: Build
         working-directory: frontend
