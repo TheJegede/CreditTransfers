@@ -1,4 +1,6 @@
 """Phase 1 ingestion tests — PESC parser, classifier, institution resolver, schemas."""
+
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -9,6 +11,7 @@ SAMPLE_PESC = FIXTURES_DIR / "sample_pesc.xml"
 
 
 # ── Schemas ────────────────────────────────────────────────────────────────────
+
 
 class TestCanonicalCourseRow:
     def test_grade_normalization(self):
@@ -73,6 +76,7 @@ class TestConfidenceTier:
 
 # ── Classifier ────────────────────────────────────────────────────────────────
 
+
 class TestClassifier:
     def test_xml_extension(self, tmp_path):
         from app.ingestion.classifier import classify
@@ -102,7 +106,6 @@ class TestClassifier:
         return mock_pdf
 
     def test_pdf_born_digital(self, tmp_path):
-        from app.ingestion.classifier import classify
 
         f = tmp_path / "transcript.pdf"
         f.write_bytes(b"dummy")
@@ -113,12 +116,13 @@ class TestClassifier:
         with patch.dict("sys.modules", {"pdfplumber": mock_pdfplumber}):
             # Re-import to pick up mock
             import importlib
+
             import app.ingestion.classifier as cls_mod
+
             importlib.reload(cls_mod)
             assert cls_mod.classify(f) == "born_digital_pdf"
 
     def test_pdf_scanned(self, tmp_path):
-        from app.ingestion.classifier import classify
 
         f = tmp_path / "scan.pdf"
         f.write_bytes(b"dummy")
@@ -128,12 +132,15 @@ class TestClassifier:
 
         with patch.dict("sys.modules", {"pdfplumber": mock_pdfplumber}):
             import importlib
+
             import app.ingestion.classifier as cls_mod
+
             importlib.reload(cls_mod)
             assert cls_mod.classify(f) == "scanned_pdf"
 
 
 # ── PESC Parser ───────────────────────────────────────────────────────────────
+
 
 class TestPescParser:
     def test_parses_course_count(self):
@@ -153,7 +160,7 @@ class TestPescParser:
 
         courses, _ = parse(SAMPLE_PESC)
         cs101 = courses[0]
-        assert cs101.course_code == "CS101"
+        assert cs101.course_code == "CS 101"
         assert cs101.title == "Introduction to Computer Science"
         assert cs101.credits_raw == 3.0
         assert cs101.grade == "A"
@@ -200,44 +207,54 @@ class TestPescParser:
 
 # ── Institution Resolver ──────────────────────────────────────────────────────
 
+
 class TestInstitutionResolver:
-    pytestmark = pytest.mark.skipif(
-        __import__("importlib.util", fromlist=["find_spec"]).find_spec("rapidfuzz") is None,
-        reason="rapidfuzz not installed",
+    @pytest.mark.parametrize(
+        ("name", "unit_id"),
+        [
+            ("Riverside Community College", "1110001"),
+            ("Riverside Comm College", "1110001"),
+            ("Langston Univ.", "207209"),
+            ("University of California, Berkeley", "110635"),
+            ("Arizona State University", "104151"),
+            ("The Ohio State University", "204796"),
+            ("Miami Dade College", "135717"),
+        ],
     )
-    def test_exact_name_match(self):
+    def test_match(self, name, unit_id):
         from app.ingestion.institution_resolver import resolve
 
-        result = resolve("Riverside Community College")
+        result = resolve(name)
+        assert result.unit_id == unit_id
         assert result.match_score >= 0.90
-        assert result.unit_id == "100001"
 
-    def test_fuzzy_match(self):
+    @pytest.mark.parametrize(
+        "name",
+        ["Zzzz University of Nowhere Important", "University of Oslo", "Official Transcript", ""],
+    )
+    def test_unknown_institution_is_not_guessed(self, name):
         from app.ingestion.institution_resolver import resolve
 
-        result = resolve("Riverside Comm College", state="CA")
-        assert result.match_score >= 0.70
+        result = resolve(name)
+        assert result.unit_id is None
+        assert result.name == name
 
-    def test_state_filter(self):
+    def test_shared_name_needs_a_state(self):
         from app.ingestion.institution_resolver import resolve
 
-        result = resolve("University of California Berkeley", state="CA")
-        assert result.state == "CA"
+        assert resolve("Columbia College").unit_id is None
+        assert resolve("Columbia College", state="SC").unit_id == "217934"
 
-    def test_no_match_returns_stub(self):
+    def test_demo_institutions_are_in_the_list(self):
         from app.ingestion.institution_resolver import resolve
 
-        result = resolve("Zzzz University of Nowhere Important", state="ZZ")
-        assert result.name is not None  # returns something
-
-    def test_accreditation_flag(self):
-        from app.ingestion.institution_resolver import resolve
-
-        result = resolve("Riverside Community College")
-        assert result.accredited is True
+        fixture = Path(__file__).parents[2] / "data" / "fixtures" / "institutions.json"
+        for institution in json.loads(fixture.read_text(encoding="utf-8")):
+            assert resolve(institution["name"]).unit_id == institution["ipeds_unit_id"]
 
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
+
 
 class TestPipeline:
     def test_pesc_end_to_end(self):
@@ -266,7 +283,12 @@ class TestPipeline:
             title="Intro CS",
             credits_raw=3.0,
             grade="B",
-            field_confidences={"course_code": 0.60, "title": 0.60, "credits_raw": 0.60, "grade": 0.60},
+            field_confidences={
+                "course_code": 0.60,
+                "title": 0.60,
+                "credits_raw": 0.60,
+                "grade": 0.60,
+            },
         )
         events = _flag_courses([course])
         assert len(events) == 4
@@ -279,3 +301,21 @@ class TestPipeline:
         bad.write_text("not xml at all <<<")
         result = process(bad)
         assert len(result.parse_errors) > 0
+        assert result.needs_review()
+
+    def test_no_courses_is_not_a_success(self, tmp_path):
+        from app.ingestion.pipeline import process
+
+        empty = tmp_path / "empty.xml"
+        empty.write_text("<CollegeTranscript/>")
+        result = process(empty)
+        assert result.parse_errors == ["No courses found in the document"]
+        assert result.needs_review()
+
+    def test_values_too_long_for_the_database_are_cut_and_flagged(self):
+        from app.ingestion.schemas import CanonicalCourseRow
+
+        row = CanonicalCourseRow(course_code="X" * 50, credits_raw=5000)
+        assert len(row.course_code) == 20
+        assert row.credits_raw is None
+        assert row.anomaly_flags == ["course_code_cut_short", "credits_out_of_range"]

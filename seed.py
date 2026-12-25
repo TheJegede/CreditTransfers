@@ -3,12 +3,12 @@
 
 Usage:
     python seed.py --demo     # populate DB with synthetic demo data
-    python seed.py --reset    # wipe all rows and re-seed
+    python seed.py --reset    # wipe all rows, uploads included, and re-seed
 
 Prerequisites:
-    1. DB is running (docker-compose up -d db)
+    1. DB is running (docker compose up -d db)
     2. pip install -e backend/  (or uv pip install -e backend/)
-    3. Copy .env.example to .env and set LOCAL_SYNC_DATABASE_URL if needed
+    3. Only if the DB is not on localhost:5432, set LOCAL_SYNC_DATABASE_URL in the environment
 
 The script uses the LOCAL_SYNC_DATABASE_URL env var (or falls back to SYNC_DATABASE_URL)
 so it can connect to the DB from the host machine (localhost:5432) rather than
@@ -25,10 +25,11 @@ from pathlib import Path
 # Add backend to path so app modules resolve
 sys.path.insert(0, str(Path(__file__).parent / "backend"))
 
+from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from app.db.base import Base
+from alembic import command
 
 # ---------------------------------------------------------------------------
 # DB connection — prefer LOCAL_SYNC_DATABASE_URL for host-machine runs
@@ -50,13 +51,13 @@ def get_engine():
 # Schema bootstrap
 # ---------------------------------------------------------------------------
 
-def bootstrap_schema(engine) -> None:
+def bootstrap_schema() -> None:
     print("Bootstrapping schema...")
-    with engine.begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        conn.execute(text('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'))
-    import app.models  # noqa: F401 — ensures all models registered
-    Base.metadata.create_all(engine)
+    backend = Path(__file__).parent / "backend"
+    config = Config(backend / "alembic.ini")
+    config.set_main_option("script_location", str(backend / "alembic"))
+    os.environ["SYNC_DATABASE_URL"] = DB_URL  # read by alembic/env.py
+    command.upgrade(config, "head")
     print("  Schema ready.")
 
 
@@ -91,8 +92,8 @@ def load_institutions(session: Session) -> dict[str, uuid.UUID]:
 
     key_to_id: dict[str, uuid.UUID] = {}
     for inst in institutions:
-        inst_id = uuid.uuid4()
-        session.execute(
+        # if the row already exists its id differs from the new one, so use the id returned
+        inst_id = session.execute(
             text("""
                 INSERT INTO institutions (id, ipeds_unit_id, name, type, state, accreditation_status)
                 VALUES (:id, :ipeds_unit_id, :name, :type, :state, :accreditation_status)
@@ -100,14 +101,14 @@ def load_institutions(session: Session) -> dict[str, uuid.UUID]:
                 RETURNING id
             """),
             {
-                "id": str(inst_id),
+                "id": str(uuid.uuid4()),
                 "ipeds_unit_id": inst["ipeds_unit_id"],
                 "name": inst["name"],
                 "type": inst["type"],
                 "state": inst["state"],
                 "accreditation_status": inst["accreditation_status"],
             },
-        )
+        ).scalar_one()
         key_to_id[inst["key"]] = inst_id
         print(f"  Institution: {inst['name']}")
 
@@ -270,9 +271,8 @@ def load_transcripts(
 
         course_rows = []
         for row in rows:
-            cid = uuid.uuid4()
             course_rows.append({
-                "id": str(cid),
+                "id": row["row_id"],
                 "transcript_id": str(transcript_id),
                 "sending_institution_id": str(inst_id),
                 "course_code": row["course_code"],
@@ -303,7 +303,7 @@ def load_transcripts(
                     VALUES
                         (:id, :transcript_id, :sending_institution_id, :course_code, :title, :description,
                          :credits_raw, :credits_normalized, :credit_system, :grade, :grade_normalized,
-                         :term, :term_year, :course_level, :field_confidences::jsonb, :source,
+                         :term, :term_year, :course_level, CAST(:field_confidences AS jsonb), :source,
                          :anomaly_flags)
                 """),
                 chunk,
@@ -329,12 +329,17 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
-    print(f"Connecting to: {DB_URL}")
     engine = get_engine()
-    bootstrap_schema(engine)
+    print(f"Connecting to: {engine.url}")
+    bootstrap_schema()
 
     if args.reset:
         wipe_data(engine)
+    else:
+        with engine.connect() as conn:
+            if conn.execute(text("SELECT COUNT(*) FROM courses_receiving")).scalar():
+                print("Demo data is already loaded. Use --reset to wipe it and start again.")
+                return
 
     if args.demo or args.reset:
         # Generate data
@@ -342,7 +347,7 @@ def main() -> None:
         from generate_synthetic import generate
 
         print(f"\nGenerating synthetic data (seed={args.seed_int})...")
-        catalog, transcripts, articulation = generate(seed=args.seed_int)
+        catalog, transcripts, articulation, _ = generate(seed=args.seed_int)
         print(f"  Generated {len(catalog)} catalog courses, {len(transcripts)} sending rows, {len(articulation)} articulation entries.\n")
 
         with Session(engine) as session:

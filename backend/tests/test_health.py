@@ -13,9 +13,7 @@ async def test_ping():
 
 
 @pytest.mark.asyncio
-async def test_health_requires_db():
-    """Health endpoint is tested in integration; unit test just verifies route exists."""
+async def test_health_answers_with_or_without_a_database():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/health")
-    # Returns 200 with real DB, 500 without — either is valid in unit context
-    assert response.status_code in (200, 500)
+    assert response.status_code in (200, 503)

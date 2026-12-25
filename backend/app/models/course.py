@@ -2,10 +2,11 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ARRAY, DateTime, Enum as SAEnum, ForeignKey, Integer, Numeric, String, Text, func
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import ARRAY, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
-from pgvector.sqlalchemy import Vector
 
 from app.db.base import Base
 
@@ -38,7 +39,13 @@ class CourseSource(str, enum.Enum):
 
 # Shared SAEnum instances — reuse the same object across tables so SQLAlchemy
 # does not try to create the PostgreSQL enum type twice.
-_course_level_type = SAEnum(CourseLevel, name="course_level", create_constraint=False)
+_course_level_type = SAEnum(
+    CourseLevel,
+    name="course_level",
+    create_constraint=False,
+    # store "100", not the member name "level_100"
+    values_callable=lambda levels: [level.value for level in levels],
+)
 _credit_system_type = SAEnum(CreditSystem, name="credit_system", create_constraint=False)
 _course_source_type = SAEnum(CourseSource, name="course_source", create_constraint=False)
 

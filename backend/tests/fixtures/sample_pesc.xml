@@ -1,81 +1,73 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<CollegeTranscript xmlns="urn:org:pesc:message:CollegeTranscript:v1.8.0">
+<!-- Invented student and grades. Element names follow the PESC College Transcript standard. -->
+<ColTrn:CollegeTranscript xmlns:ColTrn="urn:org:pesc:message:CollegeTranscript:v1.8.0">
   <TransmissionData>
-    <DocumentType>CollegeTranscript</DocumentType>
-    <TransmissionType>Original</TransmissionType>
+    <DocumentID>SAMPLE-1</DocumentID>
+    <Source><Organization><OrganizationName>Riverside Community College</OrganizationName></Organization></Source>
   </TransmissionData>
   <Student>
-    <Person>
-      <SchoolAssignedPersonID>S99999</SchoolAssignedPersonID>
-      <Name>
-        <FirstName>Jane</FirstName>
-        <LastName>Smith</LastName>
-      </Name>
-    </Person>
+    <Person><Name><FirstName>Sam</FirstName><LastName>Transfer</LastName></Name></Person>
+    <AcademicRecord>
+      <School><OrganizationName>Riverside Community College</OrganizationName></School>
+      <AcademicSession>
+        <AcademicSessionDetail>
+          <SessionDesignator>2023-08</SessionDesignator>
+          <SessionName>Fall 2023</SessionName>
+          <SessionType>Semester</SessionType>
+        </AcademicSessionDetail>
+        <Course>
+          <CourseCreditUnits>Semester</CourseCreditUnits>
+          <CourseCreditValue>3.0</CourseCreditValue>
+          <CourseCreditEarned>3.0</CourseCreditEarned>
+          <CourseAcademicGrade>A</CourseAcademicGrade>
+          <CourseSubjectAbbreviation>CS</CourseSubjectAbbreviation>
+          <CourseNumber>101</CourseNumber>
+          <CourseTitle>Introduction to Computer Science</CourseTitle>
+        </Course>
+        <Course>
+          <CourseCreditUnits>Semester</CourseCreditUnits>
+          <CourseCreditValue>4.0</CourseCreditValue>
+          <CourseCreditEarned>4.0</CourseCreditEarned>
+          <CourseAcademicGrade>B+</CourseAcademicGrade>
+          <CourseSubjectAbbreviation>MATH</CourseSubjectAbbreviation>
+          <CourseNumber>151</CourseNumber>
+          <CourseTitle>Calculus I</CourseTitle>
+        </Course>
+        <Course>
+          <CourseCreditUnits>Semester</CourseCreditUnits>
+          <CourseCreditValue>3.0</CourseCreditValue>
+          <CourseCreditEarned>3.0</CourseCreditEarned>
+          <CourseAcademicGrade>B</CourseAcademicGrade>
+          <CourseSubjectAbbreviation>ENG</CourseSubjectAbbreviation>
+          <CourseNumber>101</CourseNumber>
+          <CourseTitle>English Composition I</CourseTitle>
+        </Course>
+      </AcademicSession>
+      <AcademicSession>
+        <AcademicSessionDetail>
+          <SessionDesignator>2024-01</SessionDesignator>
+          <SessionName>Spring 2024</SessionName>
+          <SessionType>Semester</SessionType>
+        </AcademicSessionDetail>
+        <Course>
+          <CourseCreditUnits>Semester</CourseCreditUnits>
+          <CourseCreditValue>4.0</CourseCreditValue>
+          <CourseCreditEarned>4.0</CourseCreditEarned>
+          <CourseAcademicGrade>A-</CourseAcademicGrade>
+          <CourseSubjectAbbreviation>PHYS</CourseSubjectAbbreviation>
+          <CourseNumber>101</CourseNumber>
+          <CourseTitle>General Physics I</CourseTitle>
+        </Course>
+        <Course>
+          <CourseCreditUnits>Semester</CourseCreditUnits>
+          <CourseCreditValue>3.0</CourseCreditValue>
+          <CourseCreditEarned>3.0</CourseCreditEarned>
+          <CourseAcademicGrade>C+</CourseAcademicGrade>
+          <CourseSubjectAbbreviation>HIST</CourseSubjectAbbreviation>
+          <CourseNumber>102</CourseNumber>
+          <CourseTitle>United States History II</CourseTitle>
+        </Course>
+      </AcademicSession>
+    </AcademicRecord>
   </Student>
-  <AcademicRecord>
-    <AcademicRecordBatch>
-      <School>
-        <OrganizationName>Riverside Community College</OrganizationName>
-        <OPEID>00123400</OPEID>
-        <FICE>001234</FICE>
-      </School>
-    </AcademicRecordBatch>
-    <AcademicSession>
-      <AcademicSessionDetail>
-        <SessionType>Fall</SessionType>
-        <SessionYear>2023</SessionYear>
-        <SessionBeginDate>2023-08-21</SessionBeginDate>
-        <SessionEndDate>2023-12-15</SessionEndDate>
-      </AcademicSessionDetail>
-      <Course>
-        <CourseNumber>CS101</CourseNumber>
-        <CourseTitle>Introduction to Computer Science</CourseTitle>
-        <AttemptedCredits units="SemesterHours">3.0</AttemptedCredits>
-        <EarnedCredits units="SemesterHours">3.0</EarnedCredits>
-        <QualityPoints>12.0</QualityPoints>
-        <AcademicGrade>A</AcademicGrade>
-      </Course>
-      <Course>
-        <CourseNumber>MATH 151</CourseNumber>
-        <CourseTitle>Calculus I</CourseTitle>
-        <AttemptedCredits units="SemesterHours">4.0</AttemptedCredits>
-        <EarnedCredits units="SemesterHours">4.0</EarnedCredits>
-        <QualityPoints>13.2</QualityPoints>
-        <AcademicGrade>B+</AcademicGrade>
-      </Course>
-      <Course>
-        <CourseNumber>ENG 101</CourseNumber>
-        <CourseTitle>English Composition I</CourseTitle>
-        <AttemptedCredits units="SemesterHours">3.0</AttemptedCredits>
-        <EarnedCredits units="SemesterHours">3.0</EarnedCredits>
-        <QualityPoints>9.0</QualityPoints>
-        <AcademicGrade>B</AcademicGrade>
-      </Course>
-    </AcademicSession>
-    <AcademicSession>
-      <AcademicSessionDetail>
-        <SessionType>Spring</SessionType>
-        <SessionYear>2024</SessionYear>
-        <SessionBeginDate>2024-01-15</SessionBeginDate>
-        <SessionEndDate>2024-05-10</SessionEndDate>
-      </AcademicSessionDetail>
-      <Course>
-        <CourseNumber>CHEM 110</CourseNumber>
-        <CourseTitle>General Chemistry I</CourseTitle>
-        <AttemptedCredits units="SemesterHours">4.0</AttemptedCredits>
-        <EarnedCredits units="SemesterHours">4.0</EarnedCredits>
-        <QualityPoints>16.0</QualityPoints>
-        <AcademicGrade>A</AcademicGrade>
-      </Course>
-      <Course>
-        <CourseNumber>HIST 201</CourseNumber>
-        <CourseTitle>World History I</CourseTitle>
-        <AttemptedCredits units="SemesterHours">3.0</AttemptedCredits>
-        <EarnedCredits units="SemesterHours">3.0</EarnedCredits>
-        <QualityPoints>9.9</QualityPoints>
-        <AcademicGrade>B+</AcademicGrade>
-      </Course>
-    </AcademicSession>
-  </AcademicRecord>
-</CollegeTranscript>
+</ColTrn:CollegeTranscript>

@@ -1,20 +1,15 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 
 import app.models  # noqa: F401 — registers all models with Base.metadata
 from app.api.v1.transcripts import router as transcripts_router
-from app.db.base import Base
 from app.db.session import engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await conn.execute(text('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'))
-        await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
 
@@ -36,6 +31,9 @@ async def ping():
 
 @app.get("/health")
 async def health():
-    async with engine.connect() as conn:
-        await conn.execute(text("SELECT 1"))
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database is unavailable") from exc
     return {"status": "ok", "db": "connected"}

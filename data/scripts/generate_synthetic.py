@@ -4,9 +4,17 @@ Usage:
     python data/scripts/generate_synthetic.py [--seed N] [--output-dir PATH]
 
 Outputs (to data/generated/ by default):
-    catalog.json          1,000 receiving-institution catalog courses
+    catalog.json          130 receiving-institution catalog courses
     transcripts.json      1,000 sending course rows (200 per institution)
     articulation.csv      175 known sending→receiving equivalencies
+    ground_truth.csv      the right answer for every transcript row, by row_id
+
+Never give ground_truth.csv to the matcher: it is for scoring it. seed.py uses row_id as the
+id of the course in the database, so results can be joined to it.
+
+Limits: 130 courses are handwritten, the others are catalog courses reworded by the rules below.
+A score on this data shows that the matcher works, not how well it does on real transcripts.
+Like a real transcript, most rows have no description.
 """
 
 import argparse
@@ -14,8 +22,10 @@ import csv
 import json
 import random
 import re
-import sys
+import uuid
 from pathlib import Path
+
+_ROW_NAMESPACE = uuid.UUID("6f1b2a54-8c1e-4e0b-9a59-0d7f3c1a2b10")
 
 # ---------------------------------------------------------------------------
 # Receiving catalog course definitions
@@ -346,6 +356,78 @@ _SENDING_TEMPLATES: dict[str, list[dict]] = {
 }
 
 # ---------------------------------------------------------------------------
+# Reworded catalog courses
+# ---------------------------------------------------------------------------
+
+# Subject prefix and numbering style per institution
+_SUBJECTS = {
+    "riverside_cc": {"ENG": "ENGL", "BIO": "BIOL"},
+    "green_valley_state": {"MATH": "MTH", "CS": "CIS", "PSYC": "PSY", "ECON": "ECO"},
+    "langston_u": {
+        **{"MATH": "MA", "ENG": "EN", "BIO": "BI", "CHEM": "CH", "HIST": "HS"},
+        **{"PSYC": "PY", "ECON": "EC", "PHYS": "PH", "COMM": "SP"},
+    },
+    "western_governors": {},
+    "ccaf": {"MATH": "MAT", "ENG": "ENG", "PSYC": "PSY", "ECON": "EC", "HIST": "HSS"},
+}
+_QUARTER_SYSTEM = {"green_valley_state"}
+
+_TITLE_RULES: list[tuple[str, list[str]]] = [
+    (r"^Introduction to ", ["Intro to ", "Principles of ", "Foundations of ", "Survey of "]),
+    (r"^General ", ["Principles of ", "Fundamentals of ", "College "]),
+    (r"^Principles of ", ["Introductory ", "Foundations of "]),
+    (r"^Advanced ", ["Topics in ", "Upper-Division "]),
+    (r"^Senior Seminar in ", ["Capstone: ", "Research Seminar in "]),
+    (r" II\b", [" 2", ", Part 2", " (Second Course)"]),
+    (r" I\b", [" 1", ", Part 1", " (First Course)"]),
+    (r"\bUnited States\b|\bAmerican\b", ["U.S.", "North American"]),
+    (r"\bCalculus\b", ["Analytic Geometry and Calculus", "Differential and Integral Calculus"]),
+    (r"\bComputer Science\b", ["Computing", "Computer Studies"]),
+    (r"\bProgramming\b", ["Coding", "Software Development"]),
+    (r"\bAlgorithms\b", ["Algorithm Design"]),
+    (r"\bStatistics\b", ["Statistical Methods", "Data Analysis"]),
+    (r"\bLiterature\b", ["Literary Studies", "Writers"]),
+    (r"\bComposition\b", ["Writing", "Expository Writing"]),
+    (r"\bAnatomy and Physiology\b", ["Human Body Systems", "Human A&P"]),
+    (r"\bBiology\b", ["Biological Science", "Life Science"]),
+    (r"\bAbnormal Psychology\b", ["Psychopathology"]),
+    (r"\bPsychology\b", ["Behavioral Science", "Human Behavior"]),
+    (r"\bPublic Speaking\b", ["Oral Communication", "Speech"]),
+    (r"\bCommunication\b", ["Comm. Studies", "Human Communication"]),
+    (r"\bWestern Civilization\b", ["European History"]),
+    (r"\bGovernment\b", ["Politics", "Political Institutions"]),
+    (r"\bPhysics\b", ["Physical Science", "General Physics"]),
+    (r"\bMicroeconomics\b", ["Economics of the Firm and Consumer", "Micro"]),
+    (r"\bMacroeconomics\b", ["Economics of the National Economy", "Macro"]),
+]
+
+
+def _reword_title(title: str, rng: random.Random) -> str:
+    for pattern, alternatives in _TITLE_RULES:
+        if rng.random() < 0.75:
+            title = re.sub(pattern, lambda _: rng.choice(alternatives), title)  # noqa: B023
+    return title
+
+
+def _new_code(
+    inst_key: str, course: dict, used: set[str], rng: random.Random
+) -> str:
+    subject = _SUBJECTS[inst_key].get(course["department"], course["department"])
+    level = course["level"][0]
+    while True:
+        code = {
+            "riverside_cc": f"{subject} {rng.randint(1, 99)}{rng.choice(['', '', 'A', 'H'])}",
+            "green_valley_state": f"{subject} {level}{rng.randint(10, 99)}0",
+            "langston_u": f"{subject} {level}{rng.randint(10, 99)}{int(course['credits'])}",
+            "western_governors": f"C{rng.randint(100, 999)}",
+            "ccaf": f"{subject} {level}{rng.randint(10, 99)}",
+        }[inst_key]
+        if code not in used:
+            used.add(code)
+            return code
+
+
+# ---------------------------------------------------------------------------
 # OCR dirty-variant generator
 # ---------------------------------------------------------------------------
 
@@ -356,163 +438,187 @@ _OCR_SUBSTITUTIONS = [
 
 
 def _make_ocr_dirty(text: str, rng: random.Random) -> str:
-    chars = list(text)
-    for i in range(len(chars)):
-        if rng.random() < 0.04:
-            for src, dst in _OCR_SUBSTITUTIONS:
-                if "".join(chars[i:i+len(src)]) == src:
-                    chars[i:i+len(src)] = list(dst)
-                    break
-    return "".join(chars)
+    """Make one typical OCR mistake, if the text has a place for it."""
+    places = [
+        (m.start(), right, wrong)
+        for right, wrong in _OCR_SUBSTITUTIONS
+        for m in re.finditer(right, text)
+    ]
+    if not places:
+        return text
+    start, right, wrong = rng.choice(places)
+    return text[:start] + wrong + text[start + len(right) :]
 
 
 # ---------------------------------------------------------------------------
-# Ambiguous course templates (10-15% of sending rows)
+# Courses with no counterpart in the catalog: (code, title, description, credits, decision)
 # ---------------------------------------------------------------------------
 
-_AMBIGUOUS_COURSES = [
-    {"code": "MISC 101", "title": "Quantitative Reasoning", "desc": "Mathematical reasoning for everyday decisions. Data interpretation, basic statistics, and logical thinking.", "credits": 3.0, "level": "100"},
-    {"code": "MISC 102", "title": "Critical Thinking", "desc": "Informal logic, argument analysis, fallacy identification, and evidence evaluation.", "credits": 3.0, "level": "100"},
-    {"code": "MISC 110", "title": "Natural World", "desc": "Interdisciplinary survey of natural science concepts for non-majors. Physical and life sciences.", "credits": 3.0, "level": "100"},
-    {"code": "MISC 120", "title": "Global Awareness", "desc": "Survey of international cultures, history, and global issues. Emphasis on civic literacy.", "credits": 3.0, "level": "100"},
-    {"code": "MISC 130", "title": "Health and Wellness", "desc": "Physical and mental health, nutrition, stress management, and disease prevention.", "credits": 3.0, "level": "100"},
-    {"code": "MISC 200", "title": "Applied Technology", "desc": "Technology in society: digital tools, data literacy, and emerging technologies.", "credits": 3.0, "level": "200"},
-    {"code": "MISC 210", "title": "Research and Inquiry", "desc": "Research methods across disciplines: question formulation, source evaluation, and academic writing.", "credits": 3.0, "level": "200"},
-    {"code": "MISC 220", "title": "Professional Development Seminar", "desc": "Career readiness, workplace communication, and professional ethics.", "credits": 1.0, "level": "200"},
-    {"code": "MISC 301", "title": "Interdisciplinary Studies", "desc": "Integrative inquiry across disciplines. Students complete a capstone project bridging two fields.", "credits": 3.0, "level": "300"},
+_NO_EQUIVALENT = [
+    ("QR 101", "Quantitative Reasoning", "Mathematical reasoning for everyday decisions, data interpretation, and logical thinking.", 3.0, "gen_ed"),
+    ("PHIL 105", "Critical Thinking", "Informal logic, argument analysis, fallacy identification, and evidence evaluation.", 3.0, "gen_ed"),
+    ("NSCI 110", "The Natural World", "Survey of physical and life science concepts for non-majors.", 3.0, "gen_ed"),
+    ("HUM 120", "Global Awareness", "International cultures, history, and global issues, with emphasis on civic literacy.", 3.0, "gen_ed"),
+    ("HUM 101", "Humanities Through the Arts", "Music, painting, film, and theatre as forms of human expression.", 3.0, "gen_ed"),
+    ("SOC 101", "Society and Culture", "Social institutions, groups, inequality, and cultural change.", 3.0, "gen_ed"),
+    ("REL 110", "World Religions", "Beliefs and practices of major religious traditions.", 3.0, "gen_ed"),
+    ("GEOG 100", "People and Places", "Human settlement, regions, maps, and migration.", 3.0, "gen_ed"),
+    ("HLTH 130", "Health and Wellness", "Physical and mental health, nutrition, stress management, and disease prevention.", 3.0, "generic_elective"),
+    ("TECH 200", "Applied Technology", "Technology in society, digital tools, and emerging technologies.", 3.0, "generic_elective"),
+    ("IDS 210", "Research and Inquiry", "Question formulation, source evaluation, and presenting findings across disciplines.", 3.0, "generic_elective"),
+    ("IDS 301", "Interdisciplinary Studies", "Students complete a project bridging two fields.", 3.0, "generic_elective"),
+    ("LDR 201", "Leadership Seminar", "Leadership styles, team motivation, and ethical decision making.", 3.0, "generic_elective"),
+    ("BUS 110", "Introduction to Business", "Management, marketing, finance, and entrepreneurship at an introductory level.", 3.0, "generic_elective"),
+    ("ART 115", "Studio Practices", "Drawing and mixed media with weekly critique.", 3.0, "generic_elective"),
+    ("PE 120", "Lifetime Fitness", "Personal training plans and participation in group exercise.", 1.0, "generic_elective"),
+    ("CAR 220", "Professional Development Seminar", "Career readiness, resumes, and interview practice.", 1.0, "denied"),
+    ("FYE 100", "First-Year Experience", "Campus resources, study skills, and time management.", 1.0, "denied"),
+    ("MATH 015", "Arithmetic Review", "Whole numbers, fractions, and decimals. Developmental course, not for degree credit.", 3.0, "denied"),
+    ("READ 020", "Reading Skills", "Vocabulary and comprehension. Developmental course, not for degree credit.", 3.0, "denied"),
+    ("AUTO 105", "Brake and Suspension Service", "Inspection and repair of brake and suspension systems in the shop.", 4.0, "denied"),
+    ("WELD 101", "Welding Practice", "Shielded metal arc welding positions and shop safety.", 4.0, "denied"),
+    ("COOP 190", "Work Experience", "Supervised employment. Credit is based on hours worked.", 2.0, "denied"),
+    ("TEST 001", "Orientation to Testing", "Preparation for placement examinations.", 0.5, "denied"),
 ]
 
-# ---------------------------------------------------------------------------
-# Grade pools
-# ---------------------------------------------------------------------------
-
 _GRADE_POOL_PASSING = ["A", "A-", "B+", "B", "B-", "C+", "C", "C-"]
-_GRADE_POOL_ALL = _GRADE_POOL_PASSING + ["D+", "D", "W"]
+_GRADE_POINTS = [4.0, 3.7, 3.3, 3.0, 2.7, 2.3, 2.0, 1.7]
 _TERM_POOL = ["Fall", "Spring", "Summer"]
 _YEARS = [2020, 2021, 2022, 2023, 2024, 2025]
 
-
-def _normalize_grade(grade: str) -> float | None:
-    mapping = {
-        "A": 4.0, "A-": 3.7, "B+": 3.3, "B": 3.0, "B-": 2.7,
-        "C+": 2.3, "C": 2.0, "C-": 1.7, "D+": 1.3, "D": 1.0, "W": None,
-    }
-    return mapping.get(grade)
+ROWS_PER_INSTITUTION = 200
+OCR_DIRTY_PER_INSTITUTION = 10
+LOOKUP_PER_INSTITUTION = 35  # the other courses have to be matched on their content
 
 
 # ---------------------------------------------------------------------------
 # Main generator
 # ---------------------------------------------------------------------------
 
-def generate(seed: int = 42) -> tuple[list[dict], list[dict], list[dict]]:
-    """Return (catalog, transcripts, articulation_entries)."""
-    rng = random.Random(seed)
+def _institution_courses(
+    inst_key: str, templates: list[dict], rng: random.Random
+) -> tuple[list[dict], list[dict]]:
+    """Distinct courses of one institution: (with a catalog equivalent, without one)."""
+    by_code = {c["course_code"]: c for c in CATALOG}
+    matched = [
+        {**t, "origin": "handwritten"} for t in templates if t.get("target") in by_code
+    ]
+    used = {t["code"] for t in templates} | {c[0] for c in _NO_EQUIVALENT}
+    covered = {t["target"] for t in matched}
+    for course in CATALOG:
+        if course["course_code"] not in covered:
+            matched.append({
+                "code": _new_code(inst_key, course, used, rng),
+                "title": _reword_title(course["title"], rng),
+                "desc": None,
+                "credits": course["credits"],
+                "target": course["course_code"],
+                "level": course["level"],
+                "origin": "reworded",
+            })
+    # Descriptions are missing equally often here, so that having one is no hint
+    described = set(rng.sample(_NO_EQUIVALENT, round(
+        len(_NO_EQUIVALENT) * sum(c["desc"] is not None for c in matched) / len(matched)
+    )))
+    unmatched = [
+        {"code": code, "title": title,
+         "desc": desc if (code, title, desc, credits, decision) in described else None,
+         "credits": credits, "target": "", "level": "unknown", "origin": "no_equivalent", "decision": decision}
+        for code, title, desc, credits, decision in _NO_EQUIVALENT
+    ]
+    return matched, unmatched
 
-    # Build catalog (already in CATALOG global)
-    catalog = list(CATALOG)
 
-    # Build receiving course lookup: code → index
-    code_to_idx = {c["course_code"]: i for i, c in enumerate(catalog)}
-
-    # Generate sending transcript rows
-    all_transcripts: list[dict] = []
-    all_articulation: list[dict] = []
+def generate(seed: int = 42) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Return (catalog, transcripts, articulation_entries, ground_truth)."""
+    transcripts: list[dict] = []
+    articulation: list[dict] = []
+    ground_truth: list[dict] = []
 
     for inst_key, templates in _SENDING_TEMPLATES.items():
-        inst_transcripts: list[dict] = []
+        rng = random.Random(f"{seed}:{inst_key}")
+        matched, unmatched = _institution_courses(inst_key, templates, rng)
 
-        # Pull articulation targets (one per template that has a target)
-        artic_added: set[str] = set()
-
-        for tmpl in templates:
-            target_code = tmpl.get("target")
-            if target_code and target_code in code_to_idx and tmpl["code"] not in artic_added:
-                all_articulation.append({
-                    "institution_key": inst_key,
-                    "sending_code": tmpl["code"],
-                    "receiving_code": target_code,
-                    "confidence": 1.0,
-                    "source": "transfer_agreement",
-                    "notes": f"Established equivalency — {inst_key}",
-                })
-                artic_added.add(tmpl["code"])
-
-        # Build 200 sending rows per institution
-        target_count = 200
-        template_rows = []
-
-        for tmpl in templates:
-            grade = rng.choice(_GRADE_POOL_PASSING)
-            year = rng.choice(_YEARS)
-            term = rng.choice(_TERM_POOL)
-            template_rows.append({
+        in_lookup = {
+            c["code"]: c for c in rng.sample(matched, LOOKUP_PER_INSTITUTION)
+        }
+        for code, course in in_lookup.items():
+            articulation.append({
                 "institution_key": inst_key,
-                "course_code": tmpl["code"],
-                "title": tmpl["title"],
-                "description": tmpl["desc"],
-                "credits_raw": tmpl["credits"],
-                "credits_normalized": tmpl["credits"],
-                "credit_system": "semester",
-                "grade": grade,
-                "grade_normalized": _normalize_grade(grade),
-                "term": f"{term} {year}",
-                "term_year": year,
-                "course_level": tmpl["level"],
+                "sending_code": code,
+                "receiving_code": course["target"],
+                "confidence": 1.0,
+                "source": "transfer_agreement",
+                "notes": f"Established equivalency — {inst_key}",
+            })
+
+        # Every course once, then some again as taken by other students
+        repeats = rng.sample(matched, ROWS_PER_INSTITUTION - len(matched) - len(unmatched))
+        courses = matched + unmatched + repeats
+        dirty: dict[int, tuple[str, str]] = {}
+        for i in rng.sample(range(len(matched)), len(matched)):
+            original = (matched[i]["code"], matched[i]["title"])
+            misread = tuple(_make_ocr_dirty(text, rng) for text in original)
+            if misread != original:
+                dirty[i] = misread
+            if len(dirty) == OCR_DIRTY_PER_INSTITUTION:
+                break
+        order = list(range(len(courses)))
+        rng.shuffle(order)
+
+        for i in order:
+            course = courses[i]
+            row_id = str(uuid.uuid5(_ROW_NAMESPACE, f"{seed}:{inst_key}:{i}"))
+            quarter = inst_key in _QUARTER_SYSTEM
+            grade = rng.randrange(len(_GRADE_POOL_PASSING))
+            row = {
+                "row_id": row_id,
+                "institution_key": inst_key,
+                "course_code": course["code"],
+                "title": course["title"],
+                "description": course["desc"],
+                "credits_raw": course["credits"] * 1.5 if quarter else course["credits"],
+                "credits_normalized": course["credits"],
+                "credit_system": "quarter" if quarter else "semester",
+                "grade": _GRADE_POOL_PASSING[grade],
+                "grade_normalized": _GRADE_POINTS[grade],
+                "term": rng.choice(_TERM_POOL),
+                "term_year": rng.choice(_YEARS),
+                "course_level": course["level"],
                 "source": "born_digital_pdf",
-                "field_confidences": {"course_code": 0.99, "title": 0.99, "credits": 0.99, "grade": 0.98},
+                "field_confidences": {
+                    "course_code": 0.97, "title": 0.97, "credits_raw": 0.97, "grade": 0.97,
+                },
                 "anomaly_flags": [],
-                "is_ambiguous": False,
-                "is_ocr_dirty": False,
-            })
-
-        inst_transcripts.extend(template_rows)
-
-        # Fill remaining rows with ambiguous courses
-        needed = target_count - len(inst_transcripts)
-        ambig_needed = max(needed, int(target_count * 0.12))  # at least 12% ambiguous
-        for i in range(ambig_needed):
-            tmpl = rng.choice(_AMBIGUOUS_COURSES)
-            grade = rng.choice(_GRADE_POOL_PASSING)
-            year = rng.choice(_YEARS)
-            term = rng.choice(_TERM_POOL)
-            inst_transcripts.append({
-                "institution_key": inst_key,
-                "course_code": tmpl["code"],
-                "title": tmpl["title"],
-                "description": tmpl["desc"],
-                "credits_raw": tmpl["credits"],
-                "credits_normalized": tmpl["credits"],
-                "credit_system": "semester",
-                "grade": grade,
-                "grade_normalized": _normalize_grade(grade),
-                "term": f"{term} {year}",
-                "term_year": year,
-                "course_level": tmpl["level"],
-                "source": "born_digital_pdf",
-                "field_confidences": {"course_code": 0.97, "title": 0.96, "credits": 0.99, "grade": 0.97},
-                "anomaly_flags": ["ambiguous_description"],
-                "is_ambiguous": True,
-                "is_ocr_dirty": False,
-            })
-
-        # Apply OCR dirty variants (~5%)
-        ocr_count = max(1, int(len(inst_transcripts) * 0.05))
-        ocr_indices = rng.sample(range(len(inst_transcripts)), min(ocr_count, len(inst_transcripts)))
-        for idx in ocr_indices:
-            row = inst_transcripts[idx]
-            if not row["is_ambiguous"]:
-                row["title"] = _make_ocr_dirty(row["title"], rng)
-                row["course_code"] = _make_ocr_dirty(row["course_code"], rng)
-                row["source"] = "ocr_paddle"
-                row["field_confidences"] = {"course_code": round(rng.uniform(0.72, 0.88), 3), "title": round(rng.uniform(0.75, 0.90), 3), "credits": 0.99, "grade": round(rng.uniform(0.80, 0.95), 3)}
+            }
+            if i in dirty:
+                row["course_code"], row["title"] = dirty[i]
+                row["source"] = "ocr_tesseract"
+                row["field_confidences"] = {
+                    "course_code": round(rng.uniform(0.72, 0.88), 3),
+                    "title": round(rng.uniform(0.75, 0.90), 3),
+                    "credits_raw": 0.95,
+                    "grade": round(rng.uniform(0.80, 0.95), 3),
+                }
                 row["anomaly_flags"] = ["low_ocr_confidence"]
-                row["is_ocr_dirty"] = True
+            transcripts.append(row)
+            ground_truth.append({
+                "row_id": row_id,
+                "expected_decision": course.get("decision", "direct_equivalent"),
+                "expected_receiving_code": course["target"],
+                "origin": course["origin"],
+                "in_lookup_table": course["code"] in in_lookup,
+                "ocr_dirty": i in dirty,
+            })
 
-        # Trim to exactly 200
-        inst_transcripts = inst_transcripts[:target_count]
-        all_transcripts.extend(inst_transcripts)
+    return list(CATALOG), transcripts, articulation, ground_truth
 
-    return catalog, all_transcripts, all_articulation
+
+def _write_csv(path: Path, rows: list[dict]) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def main() -> None:
@@ -522,33 +628,17 @@ def main() -> None:
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    catalog, transcripts, articulation, ground_truth = generate(seed=args.seed)
 
-    print(f"Generating synthetic data (seed={args.seed})...")
-    catalog, transcripts, articulation = generate(seed=args.seed)
-
-    catalog_path = args.output_dir / "catalog.json"
-    transcripts_path = args.output_dir / "transcripts.json"
-    articulation_path = args.output_dir / "articulation.csv"
-
-    with open(catalog_path, "w") as f:
-        json.dump(catalog, f, indent=2)
-    print(f"  Catalog:       {len(catalog):,} courses → {catalog_path}")
-
-    with open(transcripts_path, "w") as f:
-        json.dump(transcripts, f, indent=2)
-    by_inst: dict[str, int] = {}
-    for row in transcripts:
-        by_inst[row["institution_key"]] = by_inst.get(row["institution_key"], 0) + 1
-    for inst, count in by_inst.items():
-        print(f"  Transcripts:   {count} rows from {inst}")
-
-    fieldnames = ["institution_key", "sending_code", "receiving_code", "confidence", "source", "notes"]
-    with open(articulation_path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(articulation)
-    print(f"  Articulation:  {len(articulation)} entries → {articulation_path}")
-    print("Done.")
+    for name, rows in (("catalog.json", catalog), ("transcripts.json", transcripts)):
+        (args.output_dir / name).write_text(
+            json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        print(f"  {name}: {len(rows):,} rows")
+    for name, rows in (("articulation.csv", articulation), ("ground_truth.csv", ground_truth)):
+        _write_csv(args.output_dir / name, rows)
+        print(f"  {name}: {len(rows):,} rows")
+    print(f"Written to {args.output_dir}")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,10 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ARRAY, Boolean, DateTime, Enum as SAEnum, ForeignKey, Numeric, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy import ARRAY, Boolean, DateTime, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import Enum as SAEnum
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -55,7 +57,9 @@ class Decision(Base):
     decision_class: Mapped[DecisionClass] = mapped_column(
         SAEnum(DecisionClass, name="decision_class"), nullable=False
     )
-    receiving_course_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("courses_receiving.id"))
+    receiving_course_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("courses_receiving.id")
+    )
     confidence_raw: Mapped[float | None] = mapped_column(Numeric(4, 3))
     confidence_calibrated: Mapped[float | None] = mapped_column(Numeric(4, 3))
     confidence_tier: Mapped[ConfidenceTier | None] = mapped_column(
@@ -68,7 +72,9 @@ class Decision(Base):
     llm_rationale: Mapped[str | None] = mapped_column(Text)
     llm_rationale_grounded: Mapped[bool | None] = mapped_column(Boolean)
     rubric_scores: Mapped[dict | None] = mapped_column(JSONB)
-    stage_matched: Mapped[StageMatched | None] = mapped_column(SAEnum(StageMatched, name="stage_matched"))
+    stage_matched: Mapped[StageMatched | None] = mapped_column(
+        SAEnum(StageMatched, name="stage_matched")
+    )
     embedding_model_version: Mapped[str | None] = mapped_column(String(200))
     reranker_model_version: Mapped[str | None] = mapped_column(String(200))
     llm_model_version: Mapped[str | None] = mapped_column(String(200))

@@ -1,123 +1,108 @@
-"""PESC College Transcript v1.8 XML parser."""
+"""PESC College Transcript XML parser.
+
+Reads the element names of the PESC standard (CourseCreditValue, CourseAcademicGrade, ...).
+Names are matched without their namespace, which changes with every version.
+"""
+
+import re
 from pathlib import Path
 
 from lxml import etree
 
+from app.ingestion.row_parser import find_term
 from app.ingestion.schemas import CanonicalCourseRow
 
-_CREDIT_UNIT_MAP = {
-    "semesterhours": "semester",
-    "quarterhours": "quarter",
-    "ects": "ects",
+# CourseCreditUnits values; anything else (clock hours, CEUs, ...) has no fixed conversion
+_CREDIT_UNITS = {"semester": "semester", "quarter": "quarter"}
+_SEASON_BY_MONTH = {
+    **dict.fromkeys((1, 2, 3, 4), "Spring"),
+    **dict.fromkeys((5, 6, 7), "Summer"),
+    **dict.fromkeys((8, 9, 10, 11, 12), "Fall"),
 }
 
 
-def _ns(tag: str, ns: str) -> str:
-    return f"{{{ns}}}{tag}" if ns else tag
+def _text(element, path: str) -> str | None:
+    """Text at a path of local names, e.g. 'School/OrganizationName'."""
+    xpath = "./" + "/".join(f"*[local-name()='{name}']" for name in path.split("/"))
+    found = element.xpath(xpath)
+    return (found[0].text or "").strip() or None if found else None
 
 
-def _text(element, local_name: str, ns: str) -> str | None:
-    el = element.find(_ns(local_name, ns))
-    return el.text.strip() if el is not None and el.text else None
+def _session_term(session) -> tuple[str | None, int | None]:
+    detail = "AcademicSessionDetail/"
+    name = _text(session, detail + "SessionName")
+    term, year = find_term(name or "")
+    if term:
+        return term, year
+    # SessionDesignator is YYYY-MM, the month the session starts
+    date = _text(session, detail + "SessionDesignator") or _text(
+        session, detail + "SessionBeginDate"
+    )
+    match = re.match(r"(\d{4})-(\d{2})", date or "")
+    if match:
+        return name or _SEASON_BY_MONTH.get(int(match[2])), int(match[1])
+    return name, None
 
 
-def _findall(element, local_name: str, ns: str) -> list:
-    return element.findall(_ns(local_name, ns))
-
-
-def _detect_ns(root: etree._Element) -> str:
-    tag = root.tag
-    return tag[1:].split("}")[0] if tag.startswith("{") else ""
-
-
-def _parse_credit_units(el) -> tuple[float | None, str]:
-    if el is None or el.text is None:
-        return None, "semester"
-    try:
-        value = float(el.text.strip())
-    except ValueError:
-        return None, "semester"
-    units_attr = (el.get("units") or "SemesterHours").lower().replace(" ", "")
-    credit_system = _CREDIT_UNIT_MAP.get(units_attr, "semester")
-    return value, credit_system
+def _course_code(course) -> str | None:
+    subject, number = _text(course, "CourseSubjectAbbreviation"), _text(course, "CourseNumber")
+    if subject and number:
+        return f"{subject} {number}"
+    return number or _text(course, "OriginalCourseID") or _text(course, "AgencyCourseID")
 
 
 def parse(file_path: Path) -> tuple[list[CanonicalCourseRow], str | None]:
     """Parse PESC XML. Returns (course_rows, institution_name)."""
-    tree = etree.parse(str(file_path))
-    root = tree.getroot()
-    ns = _detect_ns(root)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    root = etree.parse(str(file_path), parser).getroot()
+    if etree.QName(root).localname != "CollegeTranscript":
+        raise ValueError(
+            f"Not a PESC College Transcript: root element is '{etree.QName(root).localname}'"
+        )
 
-    # Structure: CollegeTranscript > AcademicRecord > AcademicRecordBatch > School
-    academic_record = root.find(_ns("AcademicRecord", ns))
-    if academic_record is None:
-        return [], None
-
-    # Institution name
-    institution_name: str | None = None
-    batch = academic_record.find(_ns("AcademicRecordBatch", ns))
-    if batch is not None:
-        school = batch.find(_ns("School", ns))
-        if school is not None:
-            institution_name = _text(school, "OrganizationName", ns)
+    record = "./*[local-name()='Student']/*[local-name()='AcademicRecord']"
+    institution_name = next(
+        filter(None, (_text(r, "School/OrganizationName") for r in root.xpath(record))), None
+    ) or _text(root, "TransmissionData/Source/Organization/OrganizationName")
 
     courses: list[CanonicalCourseRow] = []
+    # Courses sit in a session, or directly in the record when they have no term
+    for course in root.xpath(
+        f"{record}/*[local-name()='AcademicSession']/*[local-name()='Course']"
+        f" | {record}/*[local-name()='Course']"
+    ):
+        parent = course.getparent()
+        term, term_year = (
+            _session_term(parent)
+            if etree.QName(parent).localname == "AcademicSession"
+            else (None, None)
+        )
+        code, title = _course_code(course), _text(course, "CourseTitle")
+        grade = _text(course, "CourseAcademicGrade")
+        try:
+            credits_raw = float(_text(course, "CourseCreditValue") or "")
+        except ValueError:
+            credits_raw = None
+        units = (_text(course, "CourseCreditUnits") or "Semester").lower()
 
-    for session in _findall(academic_record, "AcademicSession", ns):
-        term: str | None = None
-        term_year: int | None = None
-        credit_system_default = "semester"
+        flags = []
+        if not code:
+            flags.append("missing_course_code")
+        if credits_raw is None:
+            flags.append("missing_credits")
+        if units not in _CREDIT_UNITS:
+            flags.append("unknown_credit_units")
 
-        detail = session.find(_ns("AcademicSessionDetail", ns))
-        if detail is not None:
-            session_type = _text(detail, "SessionType", ns) or ""
-            session_year = _text(detail, "SessionYear", ns)
-            term = session_type or None
-            if session_year:
-                try:
-                    term_year = int(session_year)
-                except ValueError:
-                    pass
-            if "quarter" in session_type.lower():
-                credit_system_default = "quarter"
-
-        for course_el in _findall(session, "Course", ns):
-            course_code = _text(course_el, "CourseNumber", ns)
-            title = _text(course_el, "CourseTitle", ns)
-            grade = _text(course_el, "AcademicGrade", ns)
-
-            attempted_el = course_el.find(_ns("AttemptedCredits", ns))
-            credits_raw, credit_system = _parse_credit_units(attempted_el)
-            if credit_system == "semester" and credit_system_default != "semester":
-                credit_system = credit_system_default
-
-            confidences: dict[str, float] = {}
-            if course_code:
-                confidences["course_code"] = 1.0
-            if title:
-                confidences["title"] = 1.0
-            if credits_raw is not None:
-                confidences["credits_raw"] = 1.0
-            if grade:
-                confidences["grade"] = 1.0
-
-            anomaly_flags: list[str] = []
-            if not course_code:
-                anomaly_flags.append("missing_course_code")
-            if credits_raw is None:
-                anomaly_flags.append("missing_credits")
-
-            courses.append(CanonicalCourseRow(
-                course_code=course_code,
-                title=title,
-                credits_raw=credits_raw,
-                credit_system=credit_system,
-                grade=grade,
+        values = {"course_code": code, "title": title, "credits_raw": credits_raw, "grade": grade}
+        courses.append(
+            CanonicalCourseRow(
+                **values,
+                credit_system=_CREDIT_UNITS.get(units, "unknown"),
                 term=term,
                 term_year=term_year,
-                field_confidences=confidences,
+                field_confidences={k: 1.0 for k, v in values.items() if v is not None},
                 source="pesc_xml",
-                anomaly_flags=anomaly_flags,
-            ))
-
+                anomaly_flags=flags,
+            )
+        )
     return courses, institution_name
