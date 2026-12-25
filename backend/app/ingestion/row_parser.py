@@ -107,6 +107,12 @@ def _split_title(text: str) -> tuple[str, float | None, str | None]:
     while start and (_NUMBER_RE.match(tokens[start - 1]) or tokens[start - 1] in GRADES):
         start -= 1
     tail = tokens[start:]
+    # The same credits twice, once without the decimal point ("40 4.0"): drop the misread one
+    for i, (first, second) in enumerate(zip(tail, tail[1:], strict=False)):
+        if re.fullmatch(r"[1-9]0", first) and second == f"{first[0]}.0":
+            del tokens[start + i]
+            tail = tokens[start:]
+            break
     # A leading 'I', or a whole number just before the credits, belongs to the title
     while tail and (tail[0] == "I" or re.match(r"\d+ \d+\.\d|\d [1-9]0\b", " ".join(tail[:2]))):
         start, tail = start + 1, tail[1:]
@@ -159,6 +165,8 @@ def courses_from_lines(lines: list[tuple[str, float]], source: str) -> list[Cano
             continue
 
         for code, title, credits_raw, grade in parts:
+            if is_ocr:
+                title = re.sub(r"^[b-z] ", "", title)  # a speck read as a letter
             row_term = (line_term, line_year) if line_term else (term, term_year)
             if columns:
                 row_term = (None, None)  # a heading may belong to either column

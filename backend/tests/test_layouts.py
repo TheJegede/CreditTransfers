@@ -142,6 +142,14 @@ def test_lost_decimal_point_is_restored_and_flagged():
     assert "credits_decimal_restored" in course.anomaly_flags
 
 
+@pytest.mark.parametrize(
+    "line", ["MATH 151 Calculus I 40 4.0 B+ 12.0", "MATH 151 s Calculus I 4.0 4.0 B+ 12.0"]
+)
+def test_ocr_noise_stays_out_of_the_title(line):
+    (course,) = read(line, source="ocr_tesseract")
+    assert (course.title, course.credits_raw, course.grade) == ("Calculus I", 4.0, "B+")
+
+
 def test_quarter_credits_are_converted():
     (course,) = read("All credits are quarter hours", "CS 101 Intro 4.5 A")[-1:]
     assert (course.credit_system, course.credits_normalized) == ("quarter", 3.0)

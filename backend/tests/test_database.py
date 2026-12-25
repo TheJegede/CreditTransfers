@@ -104,7 +104,6 @@ async def client(database, monkeypatch):
     monkeypatch.setattr(storage, "download_file", lambda key, to: to.write_bytes(files[key]))
     monkeypatch.setattr(settings, "sync_database_url", database)
     monkeypatch.setattr(worker, "_publish_progress", lambda *_: None)
-    monkeypatch.setattr(worker.celery_app.conf, "task_always_eager", True)
     monkeypatch.setattr(transcripts.aioredis, "from_url", lambda _: NoMessages())
 
     original = AsyncSessionLocal.kw["bind"]
@@ -112,8 +111,10 @@ async def client(database, monkeypatch):
         make_url(database).set(drivername="postgresql+asyncpg"), poolclass=NullPool
     )
     AsyncSessionLocal.configure(bind=engine)
+    worker.celery_app.conf.update(task_always_eager=True)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
+    worker.celery_app.conf.update(task_always_eager=False)
     AsyncSessionLocal.configure(bind=original)
 
 
