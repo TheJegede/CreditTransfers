@@ -208,7 +208,9 @@ async def correct_course(
     updates["id"] = str(course_id)
 
     await db.execute(
-        text(f"UPDATE courses_sending SET {set_clauses}, human_corrected_fields = :human_corrected_fields WHERE id = :id"),
+        text(
+            f"UPDATE courses_sending SET {set_clauses}, human_corrected_fields = :human_corrected_fields WHERE id = :id"
+        ),
         updates,
     )
     await db.commit()

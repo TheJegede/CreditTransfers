@@ -35,7 +35,9 @@ def _session_term(session) -> tuple[str | None, int | None]:
     if term:
         return term, year
     # SessionDesignator is YYYY-MM, the month the session starts
-    date = _text(session, detail + "SessionDesignator") or _text(session, detail + "SessionBeginDate")
+    date = _text(session, detail + "SessionDesignator") or _text(
+        session, detail + "SessionBeginDate"
+    )
     match = re.match(r"(\d{4})-(\d{2})", date or "")
     if match:
         return name or _SEASON_BY_MONTH.get(int(match[2])), int(match[1])
@@ -54,7 +56,9 @@ def parse(file_path: Path) -> tuple[list[CanonicalCourseRow], str | None]:
     parser = etree.XMLParser(resolve_entities=False, no_network=True)
     root = etree.parse(str(file_path), parser).getroot()
     if etree.QName(root).localname != "CollegeTranscript":
-        raise ValueError(f"Not a PESC College Transcript: root element is '{etree.QName(root).localname}'")
+        raise ValueError(
+            f"Not a PESC College Transcript: root element is '{etree.QName(root).localname}'"
+        )
 
     record = "./*[local-name()='Student']/*[local-name()='AcademicRecord']"
     institution_name = next(

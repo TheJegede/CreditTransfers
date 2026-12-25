@@ -2,10 +2,11 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ARRAY, DateTime, Enum as SAEnum, ForeignKey, Integer, Numeric, String, Text, func
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import ARRAY, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
-from pgvector.sqlalchemy import Vector
 
 from app.db.base import Base
 

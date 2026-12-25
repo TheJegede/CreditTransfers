@@ -2,6 +2,7 @@
 
 Only the course table is sent; see redact_page.
 """
+
 import base64
 import io
 import json
@@ -19,7 +20,9 @@ _ID_NUMBER_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b|\b\d{7,10}\b|\S+@\S+")
 _PERSON_LINE_RE = re.compile(
     r"\b(student|name|ssn|social security|dob|birth|address|phone|e-?mail)\b|\bID\b", re.IGNORECASE
 )
-_TABLE_HEADER_RE = re.compile(r"(?=.*\b(course|subject)\b)(?=.*\b(credits?|units|hours|grade)\b)", re.I)
+_TABLE_HEADER_RE = re.compile(
+    r"(?=.*\b(course|subject)\b)(?=.*\b(credits?|units|hours|grade)\b)", re.I
+)
 
 _EXTRACTION_PROMPT = """You are a transcript parser. Extract the course list from this university transcript image.
 
@@ -165,17 +168,19 @@ def parse_image(image: Image.Image) -> list[CanonicalCourseRow]:
         if credits_raw is None:
             anomaly_flags.append("missing_credits")
 
-        courses.append(CanonicalCourseRow(
-            course_code=course_code,
-            title=title,
-            credits_raw=credits_raw,
-            grade=grade,
-            term=term,
-            term_year=term_year,
-            field_confidences=confidences,
-            source="llm_vision",
-            anomaly_flags=anomaly_flags,
-        ))
+        courses.append(
+            CanonicalCourseRow(
+                course_code=course_code,
+                title=title,
+                credits_raw=credits_raw,
+                grade=grade,
+                term=term,
+                term_year=term_year,
+                field_confidences=confidences,
+                source="llm_vision",
+                anomaly_flags=anomaly_flags,
+            )
+        )
 
     return courses
 

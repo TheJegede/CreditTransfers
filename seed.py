@@ -25,10 +25,11 @@ from pathlib import Path
 # Add backend to path so app modules resolve
 sys.path.insert(0, str(Path(__file__).parent / "backend"))
 
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
+
+from alembic import command
 
 # ---------------------------------------------------------------------------
 # DB connection — prefer LOCAL_SYNC_DATABASE_URL for host-machine runs

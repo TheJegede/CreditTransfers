@@ -33,7 +33,9 @@ def make_pdf(path: Path, layout: str) -> Path:
     styles = getSampleStyleSheet()
     flow = [
         Paragraph("Miami Dade College", styles["Title"]),
-        Paragraph("Student Name: Jane Quillfeather ID: 004512367 DOB: 01/02/2001", styles["Normal"]),
+        Paragraph(
+            "Student Name: Jane Quillfeather ID: 004512367 DOB: 01/02/2001", styles["Normal"]
+        ),
         Spacer(1, 10),
     ]
     if layout in ("ruled", "plain"):
@@ -43,7 +45,9 @@ def make_pdf(path: Path, layout: str) -> Path:
     elif layout == "terms":
         for season, year in (("Fall", 2023), ("Spring", 2024)):
             flow.append(Paragraph(f"{season} Semester {year}", styles["Heading3"]))
-            rows = [(c, t, str(k), str(k), g, "12.0") for c, t, k, g, s, _ in COURSES if s == season]
+            rows = [
+                (c, t, str(k), str(k), g, "12.0") for c, t, k, g, s, _ in COURSES if s == season
+            ]
             flow.append(Table(rows))
     flow += [
         Spacer(1, 10),
@@ -243,7 +247,9 @@ def test_page_without_a_course_table_is_never_sent(tmp_path):
 @needs_ocr
 def test_vision_reply_becomes_courses(tmp_path):
     scan = make_scan(tmp_path / "t.pdf", "ruled")
-    reply = json.dumps([{"course_code": "CS 101", "title": "Intro", "credits_raw": 3, "grade": "A"}])
+    reply = json.dumps(
+        [{"course_code": "CS 101", "title": "Intro", "credits_raw": 3, "grade": "A"}]
+    )
     client = MagicMock()
     client.messages.create.return_value.content = [MagicMock(text=f"```json\n{reply}\n```")]
     with (

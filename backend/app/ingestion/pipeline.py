@@ -1,4 +1,5 @@
 """Main ingestion pipeline — orchestrates classifier → parser → resolver → validation."""
+
 import logging
 import uuid
 from pathlib import Path
@@ -31,13 +32,15 @@ def _flag_courses(courses: list[CanonicalCourseRow]) -> list[HumanReviewEvent]:
                     if tier == ConfidenceTier.soft_flag
                     else f"Confidence {conf:.2f} requires human review"
                 )
-                events.append(HumanReviewEvent(
-                    course_row_id=course.id,
-                    field=field,
-                    confidence=conf,
-                    value=str(value) if value is not None else None,
-                    reason=reason,
-                ))
+                events.append(
+                    HumanReviewEvent(
+                        course_row_id=course.id,
+                        field=field,
+                        confidence=conf,
+                        value=str(value) if value is not None else None,
+                        reason=reason,
+                    )
+                )
     return events
 
 
@@ -95,10 +98,12 @@ def process(
     try:
         if doc_type == DocType.pesc_xml:
             from app.ingestion import pesc_parser
+
             courses, institution_name = pesc_parser.parse(file_path)
 
         elif doc_type == DocType.born_digital_pdf:
             from app.ingestion import pdf_parser
+
             courses, institution_name = pdf_parser.parse(file_path)
 
         else:  # scanned_pdf

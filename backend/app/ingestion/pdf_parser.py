@@ -41,9 +41,14 @@ def _classify_columns(headers: list[str | None]) -> dict[str, int]:
     return mapping
 
 
-def _courses_from_table(table: list[list[str | None]], credit_system: str) -> list[CanonicalCourseRow]:
+def _courses_from_table(
+    table: list[list[str | None]], credit_system: str
+) -> list[CanonicalCourseRow]:
     columns = _classify_columns(table[0])
-    if not {"course_code", "title"} <= columns.keys() or not {"credits_raw", "grade"} & columns.keys():
+    if (
+        not {"course_code", "title"} <= columns.keys()
+        or not {"credits_raw", "grade"} & columns.keys()
+    ):
         return []
 
     courses = []
@@ -53,7 +58,9 @@ def _courses_from_table(table: list[list[str | None]], credit_system: str) -> li
             for field, i in columns.items()
             if i < len(row)
         }
-        code = " ".join(filter(None, (cells.get("course_code"), cells.get("course_number")))) or None
+        code = (
+            " ".join(filter(None, (cells.get("course_code"), cells.get("course_number")))) or None
+        )
         if not code and not cells.get("title"):
             continue
         try:
@@ -82,7 +89,9 @@ def _courses_from_table(table: list[list[str | None]], credit_system: str) -> li
 def parse(file_path: Path) -> tuple[list[CanonicalCourseRow], str | None]:
     """Parse born-digital PDF. Returns (course_rows, institution_name)."""
     with pdfplumber.open(file_path) as pdf:
-        pages = [((page.extract_text() or "").splitlines(), page.extract_tables()) for page in pdf.pages]
+        pages = [
+            ((page.extract_text() or "").splitlines(), page.extract_tables()) for page in pdf.pages
+        ]
 
     lines = [(line, _TEXT_CONFIDENCE) for page_lines, _ in pages for line in page_lines]
     credit_system = "quarter" if any(uses_quarters(line) for line, _ in lines) else "semester"

@@ -43,7 +43,7 @@ jobs:
 
       - name: Lint — ruff
         working-directory: backend
-        run: ruff check . ../seed.py ../data/scripts
+        run: ruff check --config pyproject.toml . ../seed.py ../data/scripts
 
       - name: Lint — black
         working-directory: backend

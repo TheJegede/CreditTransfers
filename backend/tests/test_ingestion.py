@@ -1,4 +1,5 @@
 """Phase 1 ingestion tests — PESC parser, classifier, institution resolver, schemas."""
+
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -10,6 +11,7 @@ SAMPLE_PESC = FIXTURES_DIR / "sample_pesc.xml"
 
 
 # ── Schemas ────────────────────────────────────────────────────────────────────
+
 
 class TestCanonicalCourseRow:
     def test_grade_normalization(self):
@@ -74,6 +76,7 @@ class TestConfidenceTier:
 
 # ── Classifier ────────────────────────────────────────────────────────────────
 
+
 class TestClassifier:
     def test_xml_extension(self, tmp_path):
         from app.ingestion.classifier import classify
@@ -103,7 +106,6 @@ class TestClassifier:
         return mock_pdf
 
     def test_pdf_born_digital(self, tmp_path):
-        from app.ingestion.classifier import classify
 
         f = tmp_path / "transcript.pdf"
         f.write_bytes(b"dummy")
@@ -114,12 +116,13 @@ class TestClassifier:
         with patch.dict("sys.modules", {"pdfplumber": mock_pdfplumber}):
             # Re-import to pick up mock
             import importlib
+
             import app.ingestion.classifier as cls_mod
+
             importlib.reload(cls_mod)
             assert cls_mod.classify(f) == "born_digital_pdf"
 
     def test_pdf_scanned(self, tmp_path):
-        from app.ingestion.classifier import classify
 
         f = tmp_path / "scan.pdf"
         f.write_bytes(b"dummy")
@@ -129,12 +132,15 @@ class TestClassifier:
 
         with patch.dict("sys.modules", {"pdfplumber": mock_pdfplumber}):
             import importlib
+
             import app.ingestion.classifier as cls_mod
+
             importlib.reload(cls_mod)
             assert cls_mod.classify(f) == "scanned_pdf"
 
 
 # ── PESC Parser ───────────────────────────────────────────────────────────────
+
 
 class TestPescParser:
     def test_parses_course_count(self):
@@ -201,6 +207,7 @@ class TestPescParser:
 
 # ── Institution Resolver ──────────────────────────────────────────────────────
 
+
 class TestInstitutionResolver:
     @pytest.mark.parametrize(
         ("name", "unit_id"),
@@ -248,6 +255,7 @@ class TestInstitutionResolver:
 
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 
+
 class TestPipeline:
     def test_pesc_end_to_end(self):
         from app.ingestion.pipeline import process
@@ -275,7 +283,12 @@ class TestPipeline:
             title="Intro CS",
             credits_raw=3.0,
             grade="B",
-            field_confidences={"course_code": 0.60, "title": 0.60, "credits_raw": 0.60, "grade": 0.60},
+            field_confidences={
+                "course_code": 0.60,
+                "title": 0.60,
+                "credits_raw": 0.60,
+                "grade": 0.60,
+            },
         )
         events = _flag_courses([course])
         assert len(events) == 4

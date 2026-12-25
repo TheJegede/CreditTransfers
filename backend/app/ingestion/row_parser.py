@@ -71,7 +71,12 @@ def make_course(
         "credits_raw": credits_raw is not None and 0 <= credits_raw <= 20,
         "grade": bool(grade and grade.upper() in GRADES),
     }
-    values = {"course_code": course_code, "title": title, "credits_raw": credits_raw, "grade": grade}
+    values = {
+        "course_code": course_code,
+        "title": title,
+        "credits_raw": credits_raw,
+        "grade": grade,
+    }
     flags = []
     if not course_code:
         flags.append("missing_course_code")
@@ -103,18 +108,14 @@ def _split_title(text: str) -> tuple[str, float | None, str | None]:
         start -= 1
     tail = tokens[start:]
     # A leading 'I', or a whole number just before the credits, belongs to the title
-    while tail and (
-        tail[0] == "I" or re.match(r"\d+ \d+\.\d|\d [1-9]0\b", " ".join(tail[:2]))
-    ):
+    while tail and (tail[0] == "I" or re.match(r"\d+ \d+\.\d|\d [1-9]0\b", " ".join(tail[:2]))):
         start, tail = start + 1, tail[1:]
     credits_raw = next((float(t) for t in tail if _NUMBER_RE.match(t)), None)
     grade = next((t for t in tail if t in GRADES), None)
     return " ".join(tokens[:start]).strip(" .-:=~—"), credits_raw, grade
 
 
-def courses_from_lines(
-    lines: list[tuple[str, float]], source: str
-) -> list[CanonicalCourseRow]:
+def courses_from_lines(lines: list[tuple[str, float]], source: str) -> list[CanonicalCourseRow]:
     """Read course rows from (text, confidence) lines, in page order.
 
     In OCR text, a line that starts with a course code is kept even when its credits and grade
@@ -131,14 +132,13 @@ def courses_from_lines(
         body = _TERM_RE.sub(" ", text) if line_term else text
 
         codes = [
-            m for m in _CODE_IN_LINE_RE.finditer(body)
+            m
+            for m in _CODE_IN_LINE_RE.finditer(body)
             if re.match(r"[A-Z]+", m[1])[0] not in _NOT_A_SUBJECT
         ]
         # Two-column pages put two courses on one line; split only if every part is complete
         starts = [m.start() for m in codes] + [len(body)]
-        parts = [
-            (m[1], *_split_title(body[m.end() : end])) for m, end in zip(codes, starts[1:])
-        ]
+        parts = [(m[1], *_split_title(body[m.end() : end])) for m, end in zip(codes, starts[1:])]
         columns = len(parts) > 1 and all(t and c is not None for _, t, c, _ in parts)
         if codes and not columns:
             parts = [(codes[0][1], *_split_title(body[codes[0].end() :]))]

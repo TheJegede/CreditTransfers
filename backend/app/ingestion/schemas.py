@@ -1,4 +1,3 @@
-import uuid
 from enum import Enum
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -27,11 +26,21 @@ def confidence_tier(score: float) -> ConfidenceTier:
 
 
 GRADE_TO_GPA: dict[str, float] = {
-    "A+": 4.0, "A": 4.0, "A-": 3.7,
-    "B+": 3.3, "B": 3.0, "B-": 2.7,
-    "C+": 2.3, "C": 2.0, "C-": 1.7,
-    "D+": 1.3, "D": 1.0, "D-": 0.7,
-    "F": 0.0, "WF": 0.0, "E": 0.0,
+    "A+": 4.0,
+    "A": 4.0,
+    "A-": 3.7,
+    "B+": 3.3,
+    "B": 3.0,
+    "B-": 2.7,
+    "C+": 2.3,
+    "C": 2.0,
+    "C-": 1.7,
+    "D+": 1.3,
+    "D": 1.0,
+    "D-": 0.7,
+    "F": 0.0,
+    "WF": 0.0,
+    "E": 0.0,
 }
 
 CREDIT_MULTIPLIERS = {
@@ -134,9 +143,13 @@ class IngestionResult(BaseModel):
 
         Scans always need review: OCR can skip a line without any sign that it did.
         """
-        return bool(self.parse_errors) or self.doc_type == DocType.scanned_pdf or any(
-            confidence_tier(event.confidence) == ConfidenceTier.human_review
-            for event in self.human_review_events
+        return (
+            bool(self.parse_errors)
+            or self.doc_type == DocType.scanned_pdf
+            or any(
+                confidence_tier(event.confidence) == ConfidenceTier.human_review
+                for event in self.human_review_events
+            )
         )
 
 

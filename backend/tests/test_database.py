@@ -39,7 +39,10 @@ def database():
     """URL of a freshly migrated and seeded database."""
     server = make_url(settings.sync_database_url)
     admin = create_engine(
-        server, isolation_level="AUTOCOMMIT", poolclass=NullPool, connect_args={"connect_timeout": 3}
+        server,
+        isolation_level="AUTOCOMMIT",
+        poolclass=NullPool,
+        connect_args={"connect_timeout": 3},
     )
     name = f"test_{uuid.uuid4().hex[:12]}"
     try:
